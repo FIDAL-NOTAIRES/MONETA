@@ -127,6 +127,30 @@ table.file tr.ouvert td{background:#EAFAFB}
 .cote{margin-top:22px;border-top:2px solid var(--trait);padding-top:12px}
 .cote h3{font-size:1.05rem;color:var(--nuit);margin-bottom:4px}
 .cote .motif{font-style:italic;color:var(--doux)}
+/* 3.19 — nuage de mots et d'idées */
+.clause details.nuage{margin:6px 0 2px;font-size:.84rem}
+.clause details.nuage summary{cursor:pointer;color:var(--doux,#5B6B7D)}
+.clause details.nuage .termes{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 2px}
+.clause details.nuage .terme{padding:2px 8px;border-radius:999px;background:#EEF3F7;color:#24476B;font-size:.8rem}
+.clause details.nuage .qui{display:block;margin-top:3px;color:var(--doux,#5B6B7D);font-size:.76rem}
+.nuages-manquants{margin:8px 0 0;font-size:.85rem}
+/* 3.18 — barre de tête du dépôt, collante */
+#barre-depot{position:sticky;top:0;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:-18px -18px 14px;padding:10px 18px;background:#fff;border-bottom:1px solid var(--trait);border-radius:6px 6px 0 0;box-shadow:0 2px 6px rgba(15,34,56,.06)}
+#barre-depot .bouton{padding:8px 14px;font-size:.92rem}
+#barre-depot .bd-droite{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#nav-traiter{display:flex;align-items:center;gap:6px;padding-left:10px;border-left:1px solid var(--trait)}
+#nav-traiter[hidden]{display:none}
+#nav-traiter button{background:#fff;color:var(--nuit);border:1px solid var(--nuit);border-radius:4px;padding:7px 12px;font-size:.9rem}
+#nav-traiter button:disabled{opacity:.4;cursor:default}
+#nav-compte{font-size:.85rem;color:var(--doux);white-space:nowrap}
+.menu-plus{position:relative}
+.menu-plus summary{list-style:none;cursor:pointer;border:1px solid var(--trait);border-radius:4px;padding:5px 12px;font-size:1.1rem;line-height:1.2;color:var(--nuit);background:#fff}
+.menu-plus summary::-webkit-details-marker{display:none}
+.menu-plus>div{position:absolute;right:0;top:calc(100% + 4px);z-index:7;background:#fff;border:1px solid var(--trait);border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:8px;white-space:nowrap}
+.outils-decoupe{margin-left:8px}
+.ranger-point.vise{outline:3px solid var(--canard);outline-offset:2px}
+.bas-depot{margin-top:16px;font-size:.9rem}
+.bas-depot a{color:var(--canard)}
 #zone-cote{display:none;margin-top:10px;padding:10px 12px;background:var(--gris);border-radius:4px}
 #zone-cote label{font-size:.88rem;margin-bottom:4px;display:block}
 #zone-cote input{width:100%;max-width:520px;padding:6px 10px;margin-bottom:8px}
@@ -624,7 +648,7 @@ mark.fuite-mot{background:#f8c9c4;color:inherit;padding:0 2px;border-radius:2px;
       <div>
         <label class="depot" id="zone-depot" for="fichiers">
           Glissez ici un ou plusieurs actes (Word, PDF ou texte),<br>ou cliquez pour les choisir.
-          <input type="file" id="fichiers" multiple accept=".docx,.doc,.pdf,.txt">
+          <input type="file" id="fichiers" multiple accept=".docx,.doc,.pdf,.txt,.json">
         </label>
       </div>
     </div>
@@ -693,6 +717,25 @@ mark.fuite-mot{background:#f8c9c4;color:inherit;padding:0 2px;border-radius:2px;
     <div id="file-contenu"><p class="vide">Chargement de la file…</p></div>
     <div id="simultane"></div>
     <div id="fiche-depot">
+      <div id="barre-depot">
+        <button class="bouton secondaire" id="btn-essai" hidden title="Contrôle du découpage et des rubriques visées, sans rien écrire dans le clausier">🧪 Mode d'essai</button>
+        <button class="bouton" id="btn-ranger">Ranger dans le clausier</button>
+        <div id="nav-traiter" hidden role="group" aria-label="Points restant à traiter">
+          <button id="nav-prec" title="Point précédent restant à traiter">‹ Précédent</button>
+          <span id="nav-compte" aria-live="polite"></span>
+          <button id="nav-suiv" title="Point suivant restant à traiter">Suivant ›</button>
+        </div>
+        <div class="bd-droite">
+          <button class="bouton secondaire" id="btn-cote">Mettre de côté</button>
+          <button class="bouton secondaire" id="btn-fermer">Fermer</button>
+          <details class="menu-plus" id="menu-depot"><summary aria-label="Autres actions" title="Autres actions">⋯</summary><div><button class="bouton discret" id="btn-retirer">Retirer de la file</button></div></details>
+        </div>
+      </div>
+      <div id="zone-cote">
+        <label for="cote-motif">Pourquoi ce dépôt attend-il ? (facultatif : information manquante, avis d'un confrère…)</label>
+        <input id="cote-motif" type="text" maxlength="200">
+        <div class="actions"><button class="bouton" id="cote-ok">Mettre en attente</button><button class="bouton secondaire" id="cote-annuler">Annuler</button></div>
+      </div>
       <h3 id="fiche-titre"></h3>
       <p class="aide" id="fiche-meta"></p>
       <div class="fiche-type"><label for="fiche-type">Type d'acte du dépôt</label><select id="fiche-type"></select></div>
@@ -704,6 +747,7 @@ mark.fuite-mot{background:#f8c9c4;color:inherit;padding:0 2px;border-radius:2px;
         <button id="vue-presurligne" title="MONETA repère les noms, montants, durées, dates et références de l'acte et propose un champ pour chacun">🔍 Proposer des surlignages</button>
         <button id="vue-annuler" disabled title="Annuler la dernière coupe, fusion ou le dernier surlignage (Ctrl + Z)">↶ Annuler</button>
       </div>
+      <div class="bascule outils-decoupe"><button id="btn-redecouper" title="Refaire la découpe avec les règles à jour ; refusé dès qu'un point du dépôt est rangé ou tranché">Redécouper</button></div>
       <div id="fiche-surligneur"></div>
       <div id="fiche-presurligne"></div>
       <div id="fiche-decoupe"></div>
@@ -711,19 +755,7 @@ mark.fuite-mot{background:#f8c9c4;color:inherit;padding:0 2px;border-radius:2px;
       <p class="note-moteur" id="fiche-note"></p>
       <div id="fiche-ranger"></div>
       <div id="fiche-essai"></div>
-      <div class="actions">
-        <button class="bouton" id="btn-ranger">Ranger dans le clausier</button>
-        <button class="bouton secondaire" id="btn-redecouper">Redécouper</button>
-        <button class="bouton secondaire" id="btn-essai" hidden title="Contrôle du découpage et des rubriques visées, sans rien écrire dans le clausier">🧪 Mode d'essai</button>
-        <button class="bouton secondaire" id="btn-cote">Mettre de côté</button>
-        <button class="bouton secondaire" id="btn-fermer">Fermer</button>
-        <button class="bouton discret" id="btn-retirer">Retirer de la file</button>
-      </div>
-      <div id="zone-cote">
-        <label for="cote-motif">Pourquoi ce dépôt attend-il ? (facultatif : information manquante, avis d'un confrère…)</label>
-        <input id="cote-motif" type="text" maxlength="200">
-        <div class="actions"><button class="bouton" id="cote-ok">Mettre en attente</button><button class="bouton secondaire" id="cote-annuler">Annuler</button></div>
-      </div>
+      <p class="bas-depot"><a href="#" id="lien-haut">↑ Haut du dépôt</a></p>
     </div>
   </section>
 
@@ -736,7 +768,7 @@ mark.fuite-mot{background:#f8c9c4;color:inherit;padding:0 2px;border-radius:2px;
 
 <script>
 /* ============================================================
-   MONETA — version 3.17.4 du 26/11/2026 (LE SERVEUR VÉRIFIE LA PERSONNE : chaque appel aux moteurs porte la connexion de la personne et le serveur interroge CARNET avant d'agir ; la lecture payante des scans est refusée par le serveur sans la version payante ; serveur 2.6) ; 3.17.3 du 26/11/2026 (ACCÈS PAR PERSONNE : à l'ouverture, MONETA vérifie les droits auprès de CARNET — connexion transmise par PLATEFORME ou écran de connexion propre, « En attente d'ouverture d'accès » sans droit, repli sept jours si CARNET est muet ; la seconde lecture payante des scans demande la version payante) ; 3.17.2 du 28/10/2026 (CHOIX GARDÉS : la rubrique choisie au rangement est enregistrée dans le dépôt dès le clic et retrouvée au rechargement ; « Valider » reste nécessaire pour ranger) ; 3.17.1 du 28/10/2026 (TEXTE À JUGER : une clause « nouvelle » affiche désormais son texte en entier sous le verdict, au rangement comme au simultané ; les éléments relevés par le contrôle de fuite y sont surlignés en rouge) ; 3.17 du 27/10/2026 (TRI MENSUEL DES VARIANTES : le premier lundi du mois, sans coût, clauses nouvelles comparées à l'étoile ; redites écartées, vraies variantes dans « À valider » avec « Ouvrir et comparer », « Confier à l'IA », « Vu, rien à faire » ; « trier maintenant » à la main) ; 3.16 du 27/10/2026 (NOTE DE RÉFÉRENCE DE DOCTRINE : article et note glissés ensemble dans la bibliothèque, note reconnue à sa première ligne et à ses cinq titres, fiche et rattachements repris de la note sans moteur ni coût — un article vaut toutes ses rubriques —, modifications proposées (partie 5) versées comme propositions à adopter ou écarter, note lisible dans la section Appui, voyant « note nouvelle » jusqu'à « Révision faite ») ; 3.15.2 du 26/10/2026 (PRÉ-SURLIGNAGE : un clic sur un élément repéré montre le passage dans l'acte, encadré, et passe à l'occurrence suivante à chaque clic) ; 3.15.1 du 26/10/2026 (CHAMPS « Année de l'acte en majuscules » et « Date de l'acte en majuscules », proposés aussi par le pré-surlignage sur l'en-tête de l'acte) ; 3.15 du 26/10/2026 (ÉTIQUETTE DE SENS des clauses, spécification JFD du 26/10 : équilibrée / pro-acquéreur / pro-vendeur / non qualifiée, « pro-bénéficiaire » / « pro-promettant » en promesse unilatérale ; posée à la main sans coût dans la fiche et dans la marge du mode d'essai, administrateurs seuls ; reprise d'office au rangement depuis la clause étiquetée la plus proche de la même rubrique, silencieuse si l'écart n'est que de forme, « à confirmer » si un mot de fond change ; pastille, filtre et compteur « à confirmer » dans « À valider » ; journal « etiqueter ») ; 3.14.1 du 26/10/2026 (PRÉ-SURLIGNAGE : validation ou écart élément par élément, case d'en-tête pour tout cocher) ; 3.14 du 26/10/2026 (ESSAI : correction de la rubrique depuis la marge, retenue au journal des corrections pour les actes suivants ; rangement des points verts d'un coup avec les garde-fous ; bilan comparé à l'essai précédent) ; 3.13 du 25/10/2026 (MODE D'ESSAI : acte anonymisé et découpé, barre entre chaque point, rubrique en marge avec couleur de confiance, deux rubriques en cas de doute, à l'écran et en Word, rien écrit au clausier, administrateur général) ; 3.12 du 25/10/2026 (VERROU : rien n'entre au clausier sans neutralisation, sauf dérogation de l'administrateur général ; CONTRÔLE DE FUITE avant chaque écriture ; PRÉ-SURLIGNAGE local à valider ; ANNULATION du dernier geste, Ctrl + Z ; CONTRÔLE des sauvegardes contenant des données en clair, mise à la corbeille) ; 3.11 du 25/10/2026 (RENVOIS INTERNES remplacés d'office : « Article 19 » → [RENVOI À L'ARTICLE], « Annexe 4 » ou « annexé sous le numéro 4 » → [NUMÉRO D'ANNEXE], textes de loi gardés en clair ; étiquettes bleues ; désactivable par dépôt) ; 3.10.1 du 25/10/2026 (liste des champs surlignés REPLIÉE par défaut, avec le nombre de champs et d'occurrences en tête) ; 3.10 du 24/10/2026 (CATALOGUE DES CHAMPS refondu avec la liste de JFD, en huit familles, avec filtre dans le menu ; CHAMPS PROPOSÉS PAR CLAUDE à l'anonymisation (règle 1.4), soumis à la validation d'un administrateur avant d'entrer au catalogue ; FUSION avec le point au-dessus, gardée et réappliquée après redécoupe) ; 3.9.1 du 24/10/2026 (CHAMPS COMMUNS AU CABINET : « Autre champ… » garde le champ dans champs.json du type d'acte, sur le Drive, proposé à tous ; retrait par les administrateurs ; catalogue de départ enrichi pour les promesses) ; 3.9 du 24/10/2026 (SURLIGNEUR, demandé par JFD : sélection de mots à la souris, choix d'un champ dans un catalogue — parties, sommes et durées, dates et lieux, références — ou d'un champ libre ; toutes les occurrences de l'acte remplacées ; surlignages gardés dans le dépôt et appliqués avant la neutralisation par Claude, qui les garde (règle 1.3)) ; 3.8.4 du 24/10/2026 (CISEAU À N'IMPORTE QUEL ENDROIT : en mode coupe, clic sur le mot qui ouvre le nouveau point) ; 3.8.3 du 24/10/2026 (RANGER : la page descend à la zone de rangement, compteur de secondes pendant que le moteur lit les points, erreur en rouge) ; 3.8.2 du 24/10/2026 (CISEAU APRÈS TOUTE VIRGULE OU POINT-VIRGULE, même suivi d'une minuscule) ; 3.8.1 du 24/10/2026 (CISEAU À L'INTÉRIEUR D'UN PARAGRAPHE : coupe possible après une ponctuation suivie d'une majuscule ou à un retour à la ligne, retrouvée après redécoupe) ; 3.8 du 24/10/2026 (STOCKAGE PAR RUBRIQUE, tranché par JFD le 23/10 : clausier.json réduit au squelette avec sommaire, journal.json à part, un sous-dossier par rubrique avec rubrique.json ; un geste ne réécrit que les rubriques touchées ; les anciens fichiers uniques sont sauvegardés, recréés depuis le plan à jour et mis à la corbeille ; sauvegardes = instantanés complets, restaurables) ; 3.7 du 21/10/2026 (ASSISTANT DE CLASSEMENT, cadré par JFD le 21/10 : onglet « Assistant », questions par écrit ou à la voix, il répond et propose sans jamais rien modifier ; une proposition de déplacement d'un collaborateur, comme toute correction de rangement faite à la main par un collaborateur, attend la validation d'un administrateur dans la file « À valider » de l'accueil, avec compteur ; NEUTRALISATION 1.2 (profession, coordonnées, références ; sommes et dates seuils fixées par la loi en clair) ; CHAMPS PROTÉGÉS par rubrique, liste validée par JFD) ; 3.6 du 18/10/2026 (TÉMOIN DE TAILLE HONNÊTE : le poids du clausier est réparti (clauses, textes d'origine, journal) et le conseil ne parle plus d'archiver le journal, qui ne pèse que ~8 % ; il parle du fractionnement du fichier) ; 3.5 du 18/10/2026 (RAPIDITÉ : le menu « Autre rubrique » de chaque point n'est plus rempli qu'au premier contact — un acte de 443 points ne pèse plus 3,6 Mo de page ; REPRISE : un dépôt déjà commencé s'ouvre sur le premier point restant à ranger après le dernier point traité à la main, repère orange et mention « prochain à ranger » dans la barre de tête) ; 3.4 du 18/10/2026 (ÉCRAN D'ACCUEIL PAR RÔLE, ouvert par défaut : bonjour, accès rapides (verser, à traiter avec son compteur, consulter, bibliothèque), état de chaque clausier avec « Ouvrir » ; pour les administrateurs, « À surveiller » limité aux types de leur matière — rappel de nettoyage, taille du clausier, activité automatique du mois, corrections gardées — et, pour le général, le Diagnostic) ; 3.3 du 18/10/2026 (RESTAURATION d'une sauvegarde du clausier, administrateur général : copie « avant-restauration » obligatoire, abandon si elle échoue ; DIAGNOSTIC pour les administrateurs : versions de la page, du serveur et de la règle de neutralisation, moteurs, code d'administrateur, taille des clausiers, bouton Copier) ; 3.2 du 18/10/2026 (HUIT AMÉLIORATIONS : 1) APERÇU avant le classement d'office, actif par défaut — rien n'est écrit avant « Appliquer » ; 2) CONTRÔLE DE FUITE après la neutralisation — courriel, IBAN, téléphone, SIREN, sécurité sociale, montant, date, référence cadastrale, adresse : un point suspect n'est jamais rangé d'office ; 3) BILAN des décisions automatiques avec export CSV ; 4) TAUX de correction et de rétablissement par mois ; 5) CONFIANCE minimale du moteur, réglable, « aucune » par défaut ; 6) SECOND AVIS par le sens pour les points sans proposition ; 7) SAUVEGARDE automatique du clausier, trente copies gardées ; 8) TÉMOIN de taille du clausier et du journal) ; 3.1 du 18/10/2026 (RAPPROCHEMENT DES DÉPÔTS D'UN MÊME LOT au traitement simultané : le classement d'office traite les dépôts un par un et compare chacun aux clauses que les précédents viennent d'écrire — un texte identique ou quasi identique présent dans plusieurs dépôts n'entre qu'une fois) ; 3.0 du 18/10/2026 (FIABILISATION : au traitement simultané, un point corrigé ou rétabli reste à la main après un rechargement de la page — la lecture du journal est commune au rangement d'un dépôt ; chaque doublon écarté d'office peut être RÉTABLI (rangement et simultané) : il redevient à trancher et n'est plus jamais écarté d'office) ; 2.9 du 18/10/2026 (NEUTRALISATION 1.1 : les durées et taux CONVENUS deviennent [DURÉE] et [TAUX], les quotités [QUOTITÉ], les délais et taux fixés par la loi restent tels quels ; chaque rubrique peut protéger des champs (CHAMPS_EN_CLAIR, vide pour l'instant, à remplir par JFD) d'après la rubrique proposée par le moteur ; un dépôt neutralisé selon l'ancienne règle peut être neutralisé à nouveau tant que rien n'y est rangé) ; 2.8 du 18/10/2026 (RAPPEL TRIMESTRIEL DE NETTOYAGE : première échéance le 15 janvier 2027 puis tous les trois mois ; bandeau réservé aux administrateurs, pour les types de leur matière, listant les rubriques de 5 clauses ou plus ; non reportable, il reste affiché tant que ces rubriques n'ont pas été ouvertes depuis l'échéance ; l'ouverture est gardée au clausier ; rien n'est lu sur le Drive avant la première échéance ; ?aujourdhui=AAAA-MM-JJ simule la date) ; 2.7 du 17/10/2026 (TRAITEMENT SIMULTANÉ aligné sur le rangement d'un dépôt : doublons identiques écartés d'office sans rien montrer, quasi identiques écartés après vérification du sens, puis classement d'office des points restants — dépôts neutralisés seulement — en une seule écriture, « Corriger » pour reprendre un point à la main) ; 2.6 du 17/10/2026 (JOURNAL DES CORRECTIONS : tout point rangé à la main ailleurs que dans la rubrique proposée en premier est gardé — texte, rubrique proposée, rubrique retenue, auteur — ; le moteur de rangement relit ce journal avant de proposer : un point presque identique, à 80 % de ressemblance, à un point déjà corrigé reçoit en tête la rubrique retenue par l'humain, ce qui vaut aussi pour le classement d'office ; liste visible et retirable par les administrateurs) ; 2.5 du 17/10/2026 (RÈGLE DES DOUBLONS : identiques à 100 % des mots écartés d'office sans rien montrer ; quasi identiques — moins de 10 % de mots changés et au plus 5 — écartés d'office après vérification du sens (garde-fou par les mots, puis comparaison de sens des phrases modifiées), sinon gardés comme variantes ; au-delà de la tolérance, variante gardée ; doublon de sens présenté pour confirmation ; aucun compteur de fréquence ; chiffres provisoires à caler sur DUVAL) ; 2.4 du 17/10/2026 (RÔLES : trois rôles d'administrateur par matière — famille, immobilier, général —, JFD seul administrateur de chacun pour l'instant ; nom choisi dans une liste à l'entrée, code demandé aux seuls administrateurs et contrôlé par le serveur ; tout le cabinet consulte et verse, le collaborateur qui verse arbitre son dépôt, seuls les administrateurs modifient le clausier constitué, lancent « Proposer une amélioration » et ouvrent le traitement simultané ; auteur noté au journal) ; 2.3 du 17/10/2026 (CLASSEMENT D'OFFICE, tranché par JFD : les propositions du moteur ne sont plus validées une à une ; dès que la comparaison est complète, chaque point qui a une rubrique proposée et n'est pas un doublon est rangé d'office en une seule écriture, le collaborateur ne retouche que les erreurs par « Corriger », les doublons et les points sans rubrique évidente restent à trancher à la main) ; 2.2 du 10/10/2026 (PROPOSITIONS DE L'IA pour challenger la clause étoile : bouton dans la rubrique, estimatif, au plus deux rédactions fondées sur la seule bibliothèque d'appui rattachée, à adopter comme variante ou à écarter) ; 2.1 du 10/10/2026 (BIBLIOTHÈQUE D'APPUI, une par type d'acte : onglet « Bibliothèque », lecture des vingt premières lignes et refus d'un article déjà présent, fiche pré-remplie, rubriques proposées par mots-clés, section « Appui » dans chaque rubrique avec rattachement et retrait) ; 2.0 du 10/10/2026 (« POURQUOI CETTE VARIANTE » : à chaque point gardé comme variante, Claude rédige en une ligne ce qu'elle change sur le fond par rapport à la clause étoile ou à la plus proche ; affichée dans le clausier, corrigeable dans la fiche) ; 1.9 du 10/10/2026 (NEUTRALISATION PAR CLAUDE à l'amorçage : bouton dans le rangement, estimatif, points neutralisés par lots, champs [ ] en couleur, texte neutralisé rangé et comparé, original gardé caché dans la clause) ; 1.8 du 10/10/2026 (seconde passe, par le sens, aussi dans le TRAITEMENT SIMULTANÉ) ; 1.7 du 10/10/2026 (RACCOURCIS CLAVIER dans le rangement, désactivés par défaut : D doublon, V variante, Entrée valider la proposée, E écarter, flèches pour changer de point) ; 1.6 du 10/10/2026 (SECONDE PASSE DE COMPARAISON, PAR LE SENS : empreintes fabriquées par un seul petit modèle dans le navigateur, gardées par type d'acte sur le Drive, appliquées aux seuls points que la première passe n'a pas tranchés) ; 1.5 du 09/10/2026 (MOTEUR DE COMPARAISON, première passe mot à mot : verdict doublon / variante / nouvelle pour chaque point, AFFICHAGE CÔTE À CÔTE avec la clause de référence et ses différences, toutes les candidates proches quand le moteur hésite, doublon confirmé = une occurrence de plus sur la clause existante, verdict en couleur dans la file après première consultation) ; 1.4 du 09/10/2026 (article « Clôture et signature » ajouté aux deux plans, y compris aux clausiers déjà créés ; partie finale de l'acte versée ; mentions techniques de signature électronique et pieds de page répétés retirés avant découpe ; reconnaissance gratuite lancée d'office sur un scan, lecture par Claude proposée seulement pour les pages mal reconnues, avec le détail de ce qui manque) ; 1.3 du 09/10/2026 (DOUBLE PASSE SUR LES ACTES SCANNÉS, méthode reprise de TRENTE : pages sans texte détectées une à une, reconnaissance gratuite Tesseract dans le navigateur, puis lecture par Claude pour compléter, sur validation et après estimatif de coût ; texte reconnu signalé à relire dans la fiche) ; 1.2 du 09/10/2026 (MODE LECTURE SEULE : onglet « Consulter le clausier » en teinte de consultation, adresse directe ?consulter, bandeau avec retour au mode travail, aucun geste de modification ; sélection de clauses et envoi par mail d'un fichier Word aux champs entre crochets colorisés) ; 1.1 du 09/10/2026 (TRAITEMENT SIMULTANÉ : tous les points restants des dépôts d'un même type d'acte regroupés par rubrique proposée, tranchés en bloc ou un à un ; bascule avec l'ordre d'arrivée) ; 1.0 du 09/10/2026 (file « À traiter » : tableau de bord de la file, avancement de chaque dépôt, bouton « Mettre de côté » et liste des dépôts en attente ; compteurs d'usage dissociés du classement des clauses) ; 0.9 du 09/10/2026 (couverture du clausier par rubrique et par article, fiche éditable de la clause, journal de relecture avec rangement défait seul ou par lot, signal d'un acte non numéroté versé dans un clausier pauvre) ; 0.8 du 09/10/2026 (ciseau : coupe manuelle d'un point entre paragraphes ou puces, partie détachée lettrée, phrase d'annonce reprise, coupes conservées à la redécoupe, recollage) ; 0.7 du 09/10/2026 (ergonomie : fil d'Ariane collant, clause étoile choisie à la main et épinglée, compteurs indicatifs d'actes versés et de reprises en rédaction, comparaison côte à côte de deux variantes, recherche plein texte et filtres par contexte, sens, nature et texte visé, étapes du versement) ; 0.6 du 08/10/2026 (rangement des points d'un dépôt dans le clausier : proposition et deuxième candidate, contexte coché, validation point par point ou en bloc, journal des mouvements) ; 0.5 du 08/10/2026 (module Clausier, première tranche : plans de référence PSV AKZO et PUV R3S, numéros permanents, page Clausier) ; 0.4 du 08/10/2026 (titres des PDF non numérotés déduits de la mise en forme) ; 0.3 du 08/10/2026 (lecture Word avec numérotation automatique, contrôles de vraisemblance) ; 0.2 : moteur de découpe en service ; squelette du 07/10/2026
+   MONETA — version 3.19 du 30/11/2026 (NUAGE DE MOTS ET D'IDÉES de chaque clause gardée, arbitrage de JFD du 30/11 : dressé par Claude au rangement, en arrière-plan, corrigeable dans la fiche, montré replié sous la clause, « Faire les nuages manquants » pour les administrateurs ; lu par COMMENTE pour retrouver la bonne clause. ACTES PRÉ-DÉCOUPÉS : un fichier « .json » de découpe préparée en conversation avec Claude se verse comme un acte, sans passer par le moteur de découpe ; la redécoupe demande confirmation) ; 3.18 du 29/11/2026 (BARRE DE TÊTE ET NAVIGATION, recodées sur la 3.17.4 : la barre du dépôt reste collée en haut — Mode d'essai et Ranger à gauche, « Aller au rangement » une fois le rangement ouvert ; Mettre de côté, Fermer et le menu ⋯ avec Retirer de la file à droite ; Précédent / Suivant entre les seuls points restant à traiter, avec compteur ; Redécouper déplacé dans les outils de la vue découpée, avec confirmation, refusé dès qu'un point du dépôt est rangé ou tranché ; lien « Haut du dépôt » en bas) ; 3.17.4 du 26/11/2026 (LE SERVEUR VÉRIFIE LA PERSONNE : chaque appel aux moteurs porte la connexion de la personne et le serveur interroge CARNET avant d'agir ; la lecture payante des scans est refusée par le serveur sans la version payante ; serveur 2.6) ; 3.17.3 du 26/11/2026 (ACCÈS PAR PERSONNE : à l'ouverture, MONETA vérifie les droits auprès de CARNET — connexion transmise par PLATEFORME ou écran de connexion propre, « En attente d'ouverture d'accès » sans droit, repli sept jours si CARNET est muet ; la seconde lecture payante des scans demande la version payante) ; 3.17.2 du 28/10/2026 (CHOIX GARDÉS : la rubrique choisie au rangement est enregistrée dans le dépôt dès le clic et retrouvée au rechargement ; « Valider » reste nécessaire pour ranger) ; 3.17.1 du 28/10/2026 (TEXTE À JUGER : une clause « nouvelle » affiche désormais son texte en entier sous le verdict, au rangement comme au simultané ; les éléments relevés par le contrôle de fuite y sont surlignés en rouge) ; 3.17 du 27/10/2026 (TRI MENSUEL DES VARIANTES : le premier lundi du mois, sans coût, clauses nouvelles comparées à l'étoile ; redites écartées, vraies variantes dans « À valider » avec « Ouvrir et comparer », « Confier à l'IA », « Vu, rien à faire » ; « trier maintenant » à la main) ; 3.16 du 27/10/2026 (NOTE DE RÉFÉRENCE DE DOCTRINE : article et note glissés ensemble dans la bibliothèque, note reconnue à sa première ligne et à ses cinq titres, fiche et rattachements repris de la note sans moteur ni coût — un article vaut toutes ses rubriques —, modifications proposées (partie 5) versées comme propositions à adopter ou écarter, note lisible dans la section Appui, voyant « note nouvelle » jusqu'à « Révision faite ») ; 3.15.2 du 26/10/2026 (PRÉ-SURLIGNAGE : un clic sur un élément repéré montre le passage dans l'acte, encadré, et passe à l'occurrence suivante à chaque clic) ; 3.15.1 du 26/10/2026 (CHAMPS « Année de l'acte en majuscules » et « Date de l'acte en majuscules », proposés aussi par le pré-surlignage sur l'en-tête de l'acte) ; 3.15 du 26/10/2026 (ÉTIQUETTE DE SENS des clauses, spécification JFD du 26/10 : équilibrée / pro-acquéreur / pro-vendeur / non qualifiée, « pro-bénéficiaire » / « pro-promettant » en promesse unilatérale ; posée à la main sans coût dans la fiche et dans la marge du mode d'essai, administrateurs seuls ; reprise d'office au rangement depuis la clause étiquetée la plus proche de la même rubrique, silencieuse si l'écart n'est que de forme, « à confirmer » si un mot de fond change ; pastille, filtre et compteur « à confirmer » dans « À valider » ; journal « etiqueter ») ; 3.14.1 du 26/10/2026 (PRÉ-SURLIGNAGE : validation ou écart élément par élément, case d'en-tête pour tout cocher) ; 3.14 du 26/10/2026 (ESSAI : correction de la rubrique depuis la marge, retenue au journal des corrections pour les actes suivants ; rangement des points verts d'un coup avec les garde-fous ; bilan comparé à l'essai précédent) ; 3.13 du 25/10/2026 (MODE D'ESSAI : acte anonymisé et découpé, barre entre chaque point, rubrique en marge avec couleur de confiance, deux rubriques en cas de doute, à l'écran et en Word, rien écrit au clausier, administrateur général) ; 3.12 du 25/10/2026 (VERROU : rien n'entre au clausier sans neutralisation, sauf dérogation de l'administrateur général ; CONTRÔLE DE FUITE avant chaque écriture ; PRÉ-SURLIGNAGE local à valider ; ANNULATION du dernier geste, Ctrl + Z ; CONTRÔLE des sauvegardes contenant des données en clair, mise à la corbeille) ; 3.11 du 25/10/2026 (RENVOIS INTERNES remplacés d'office : « Article 19 » → [RENVOI À L'ARTICLE], « Annexe 4 » ou « annexé sous le numéro 4 » → [NUMÉRO D'ANNEXE], textes de loi gardés en clair ; étiquettes bleues ; désactivable par dépôt) ; 3.10.1 du 25/10/2026 (liste des champs surlignés REPLIÉE par défaut, avec le nombre de champs et d'occurrences en tête) ; 3.10 du 24/10/2026 (CATALOGUE DES CHAMPS refondu avec la liste de JFD, en huit familles, avec filtre dans le menu ; CHAMPS PROPOSÉS PAR CLAUDE à l'anonymisation (règle 1.4), soumis à la validation d'un administrateur avant d'entrer au catalogue ; FUSION avec le point au-dessus, gardée et réappliquée après redécoupe) ; 3.9.1 du 24/10/2026 (CHAMPS COMMUNS AU CABINET : « Autre champ… » garde le champ dans champs.json du type d'acte, sur le Drive, proposé à tous ; retrait par les administrateurs ; catalogue de départ enrichi pour les promesses) ; 3.9 du 24/10/2026 (SURLIGNEUR, demandé par JFD : sélection de mots à la souris, choix d'un champ dans un catalogue — parties, sommes et durées, dates et lieux, références — ou d'un champ libre ; toutes les occurrences de l'acte remplacées ; surlignages gardés dans le dépôt et appliqués avant la neutralisation par Claude, qui les garde (règle 1.3)) ; 3.8.4 du 24/10/2026 (CISEAU À N'IMPORTE QUEL ENDROIT : en mode coupe, clic sur le mot qui ouvre le nouveau point) ; 3.8.3 du 24/10/2026 (RANGER : la page descend à la zone de rangement, compteur de secondes pendant que le moteur lit les points, erreur en rouge) ; 3.8.2 du 24/10/2026 (CISEAU APRÈS TOUTE VIRGULE OU POINT-VIRGULE, même suivi d'une minuscule) ; 3.8.1 du 24/10/2026 (CISEAU À L'INTÉRIEUR D'UN PARAGRAPHE : coupe possible après une ponctuation suivie d'une majuscule ou à un retour à la ligne, retrouvée après redécoupe) ; 3.8 du 24/10/2026 (STOCKAGE PAR RUBRIQUE, tranché par JFD le 23/10 : clausier.json réduit au squelette avec sommaire, journal.json à part, un sous-dossier par rubrique avec rubrique.json ; un geste ne réécrit que les rubriques touchées ; les anciens fichiers uniques sont sauvegardés, recréés depuis le plan à jour et mis à la corbeille ; sauvegardes = instantanés complets, restaurables) ; 3.7 du 21/10/2026 (ASSISTANT DE CLASSEMENT, cadré par JFD le 21/10 : onglet « Assistant », questions par écrit ou à la voix, il répond et propose sans jamais rien modifier ; une proposition de déplacement d'un collaborateur, comme toute correction de rangement faite à la main par un collaborateur, attend la validation d'un administrateur dans la file « À valider » de l'accueil, avec compteur ; NEUTRALISATION 1.2 (profession, coordonnées, références ; sommes et dates seuils fixées par la loi en clair) ; CHAMPS PROTÉGÉS par rubrique, liste validée par JFD) ; 3.6 du 18/10/2026 (TÉMOIN DE TAILLE HONNÊTE : le poids du clausier est réparti (clauses, textes d'origine, journal) et le conseil ne parle plus d'archiver le journal, qui ne pèse que ~8 % ; il parle du fractionnement du fichier) ; 3.5 du 18/10/2026 (RAPIDITÉ : le menu « Autre rubrique » de chaque point n'est plus rempli qu'au premier contact — un acte de 443 points ne pèse plus 3,6 Mo de page ; REPRISE : un dépôt déjà commencé s'ouvre sur le premier point restant à ranger après le dernier point traité à la main, repère orange et mention « prochain à ranger » dans la barre de tête) ; 3.4 du 18/10/2026 (ÉCRAN D'ACCUEIL PAR RÔLE, ouvert par défaut : bonjour, accès rapides (verser, à traiter avec son compteur, consulter, bibliothèque), état de chaque clausier avec « Ouvrir » ; pour les administrateurs, « À surveiller » limité aux types de leur matière — rappel de nettoyage, taille du clausier, activité automatique du mois, corrections gardées — et, pour le général, le Diagnostic) ; 3.3 du 18/10/2026 (RESTAURATION d'une sauvegarde du clausier, administrateur général : copie « avant-restauration » obligatoire, abandon si elle échoue ; DIAGNOSTIC pour les administrateurs : versions de la page, du serveur et de la règle de neutralisation, moteurs, code d'administrateur, taille des clausiers, bouton Copier) ; 3.2 du 18/10/2026 (HUIT AMÉLIORATIONS : 1) APERÇU avant le classement d'office, actif par défaut — rien n'est écrit avant « Appliquer » ; 2) CONTRÔLE DE FUITE après la neutralisation — courriel, IBAN, téléphone, SIREN, sécurité sociale, montant, date, référence cadastrale, adresse : un point suspect n'est jamais rangé d'office ; 3) BILAN des décisions automatiques avec export CSV ; 4) TAUX de correction et de rétablissement par mois ; 5) CONFIANCE minimale du moteur, réglable, « aucune » par défaut ; 6) SECOND AVIS par le sens pour les points sans proposition ; 7) SAUVEGARDE automatique du clausier, trente copies gardées ; 8) TÉMOIN de taille du clausier et du journal) ; 3.1 du 18/10/2026 (RAPPROCHEMENT DES DÉPÔTS D'UN MÊME LOT au traitement simultané : le classement d'office traite les dépôts un par un et compare chacun aux clauses que les précédents viennent d'écrire — un texte identique ou quasi identique présent dans plusieurs dépôts n'entre qu'une fois) ; 3.0 du 18/10/2026 (FIABILISATION : au traitement simultané, un point corrigé ou rétabli reste à la main après un rechargement de la page — la lecture du journal est commune au rangement d'un dépôt ; chaque doublon écarté d'office peut être RÉTABLI (rangement et simultané) : il redevient à trancher et n'est plus jamais écarté d'office) ; 2.9 du 18/10/2026 (NEUTRALISATION 1.1 : les durées et taux CONVENUS deviennent [DURÉE] et [TAUX], les quotités [QUOTITÉ], les délais et taux fixés par la loi restent tels quels ; chaque rubrique peut protéger des champs (CHAMPS_EN_CLAIR, vide pour l'instant, à remplir par JFD) d'après la rubrique proposée par le moteur ; un dépôt neutralisé selon l'ancienne règle peut être neutralisé à nouveau tant que rien n'y est rangé) ; 2.8 du 18/10/2026 (RAPPEL TRIMESTRIEL DE NETTOYAGE : première échéance le 15 janvier 2027 puis tous les trois mois ; bandeau réservé aux administrateurs, pour les types de leur matière, listant les rubriques de 5 clauses ou plus ; non reportable, il reste affiché tant que ces rubriques n'ont pas été ouvertes depuis l'échéance ; l'ouverture est gardée au clausier ; rien n'est lu sur le Drive avant la première échéance ; ?aujourdhui=AAAA-MM-JJ simule la date) ; 2.7 du 17/10/2026 (TRAITEMENT SIMULTANÉ aligné sur le rangement d'un dépôt : doublons identiques écartés d'office sans rien montrer, quasi identiques écartés après vérification du sens, puis classement d'office des points restants — dépôts neutralisés seulement — en une seule écriture, « Corriger » pour reprendre un point à la main) ; 2.6 du 17/10/2026 (JOURNAL DES CORRECTIONS : tout point rangé à la main ailleurs que dans la rubrique proposée en premier est gardé — texte, rubrique proposée, rubrique retenue, auteur — ; le moteur de rangement relit ce journal avant de proposer : un point presque identique, à 80 % de ressemblance, à un point déjà corrigé reçoit en tête la rubrique retenue par l'humain, ce qui vaut aussi pour le classement d'office ; liste visible et retirable par les administrateurs) ; 2.5 du 17/10/2026 (RÈGLE DES DOUBLONS : identiques à 100 % des mots écartés d'office sans rien montrer ; quasi identiques — moins de 10 % de mots changés et au plus 5 — écartés d'office après vérification du sens (garde-fou par les mots, puis comparaison de sens des phrases modifiées), sinon gardés comme variantes ; au-delà de la tolérance, variante gardée ; doublon de sens présenté pour confirmation ; aucun compteur de fréquence ; chiffres provisoires à caler sur DUVAL) ; 2.4 du 17/10/2026 (RÔLES : trois rôles d'administrateur par matière — famille, immobilier, général —, JFD seul administrateur de chacun pour l'instant ; nom choisi dans une liste à l'entrée, code demandé aux seuls administrateurs et contrôlé par le serveur ; tout le cabinet consulte et verse, le collaborateur qui verse arbitre son dépôt, seuls les administrateurs modifient le clausier constitué, lancent « Proposer une amélioration » et ouvrent le traitement simultané ; auteur noté au journal) ; 2.3 du 17/10/2026 (CLASSEMENT D'OFFICE, tranché par JFD : les propositions du moteur ne sont plus validées une à une ; dès que la comparaison est complète, chaque point qui a une rubrique proposée et n'est pas un doublon est rangé d'office en une seule écriture, le collaborateur ne retouche que les erreurs par « Corriger », les doublons et les points sans rubrique évidente restent à trancher à la main) ; 2.2 du 10/10/2026 (PROPOSITIONS DE L'IA pour challenger la clause étoile : bouton dans la rubrique, estimatif, au plus deux rédactions fondées sur la seule bibliothèque d'appui rattachée, à adopter comme variante ou à écarter) ; 2.1 du 10/10/2026 (BIBLIOTHÈQUE D'APPUI, une par type d'acte : onglet « Bibliothèque », lecture des vingt premières lignes et refus d'un article déjà présent, fiche pré-remplie, rubriques proposées par mots-clés, section « Appui » dans chaque rubrique avec rattachement et retrait) ; 2.0 du 10/10/2026 (« POURQUOI CETTE VARIANTE » : à chaque point gardé comme variante, Claude rédige en une ligne ce qu'elle change sur le fond par rapport à la clause étoile ou à la plus proche ; affichée dans le clausier, corrigeable dans la fiche) ; 1.9 du 10/10/2026 (NEUTRALISATION PAR CLAUDE à l'amorçage : bouton dans le rangement, estimatif, points neutralisés par lots, champs [ ] en couleur, texte neutralisé rangé et comparé, original gardé caché dans la clause) ; 1.8 du 10/10/2026 (seconde passe, par le sens, aussi dans le TRAITEMENT SIMULTANÉ) ; 1.7 du 10/10/2026 (RACCOURCIS CLAVIER dans le rangement, désactivés par défaut : D doublon, V variante, Entrée valider la proposée, E écarter, flèches pour changer de point) ; 1.6 du 10/10/2026 (SECONDE PASSE DE COMPARAISON, PAR LE SENS : empreintes fabriquées par un seul petit modèle dans le navigateur, gardées par type d'acte sur le Drive, appliquées aux seuls points que la première passe n'a pas tranchés) ; 1.5 du 09/10/2026 (MOTEUR DE COMPARAISON, première passe mot à mot : verdict doublon / variante / nouvelle pour chaque point, AFFICHAGE CÔTE À CÔTE avec la clause de référence et ses différences, toutes les candidates proches quand le moteur hésite, doublon confirmé = une occurrence de plus sur la clause existante, verdict en couleur dans la file après première consultation) ; 1.4 du 09/10/2026 (article « Clôture et signature » ajouté aux deux plans, y compris aux clausiers déjà créés ; partie finale de l'acte versée ; mentions techniques de signature électronique et pieds de page répétés retirés avant découpe ; reconnaissance gratuite lancée d'office sur un scan, lecture par Claude proposée seulement pour les pages mal reconnues, avec le détail de ce qui manque) ; 1.3 du 09/10/2026 (DOUBLE PASSE SUR LES ACTES SCANNÉS, méthode reprise de TRENTE : pages sans texte détectées une à une, reconnaissance gratuite Tesseract dans le navigateur, puis lecture par Claude pour compléter, sur validation et après estimatif de coût ; texte reconnu signalé à relire dans la fiche) ; 1.2 du 09/10/2026 (MODE LECTURE SEULE : onglet « Consulter le clausier » en teinte de consultation, adresse directe ?consulter, bandeau avec retour au mode travail, aucun geste de modification ; sélection de clauses et envoi par mail d'un fichier Word aux champs entre crochets colorisés) ; 1.1 du 09/10/2026 (TRAITEMENT SIMULTANÉ : tous les points restants des dépôts d'un même type d'acte regroupés par rubrique proposée, tranchés en bloc ou un à un ; bascule avec l'ordre d'arrivée) ; 1.0 du 09/10/2026 (file « À traiter » : tableau de bord de la file, avancement de chaque dépôt, bouton « Mettre de côté » et liste des dépôts en attente ; compteurs d'usage dissociés du classement des clauses) ; 0.9 du 09/10/2026 (couverture du clausier par rubrique et par article, fiche éditable de la clause, journal de relecture avec rangement défait seul ou par lot, signal d'un acte non numéroté versé dans un clausier pauvre) ; 0.8 du 09/10/2026 (ciseau : coupe manuelle d'un point entre paragraphes ou puces, partie détachée lettrée, phrase d'annonce reprise, coupes conservées à la redécoupe, recollage) ; 0.7 du 09/10/2026 (ergonomie : fil d'Ariane collant, clause étoile choisie à la main et épinglée, compteurs indicatifs d'actes versés et de reprises en rédaction, comparaison côte à côte de deux variantes, recherche plein texte et filtres par contexte, sens, nature et texte visé, étapes du versement) ; 0.6 du 08/10/2026 (rangement des points d'un dépôt dans le clausier : proposition et deuxième candidate, contexte coché, validation point par point ou en bloc, journal des mouvements) ; 0.5 du 08/10/2026 (module Clausier, première tranche : plans de référence PSV AKZO et PUV R3S, numéros permanents, page Clausier) ; 0.4 du 08/10/2026 (titres des PDF non numérotés déduits de la mise en forme) ; 0.3 du 08/10/2026 (lecture Word avec numérotation automatique, contrôles de vraisemblance) ; 0.2 : moteur de découpe en service ; squelette du 07/10/2026
    Arbitrages (fiche clausier) : une application, deux moteurs ;
    on VERSE d'un côté (file d'attente sur le Drive), on TRAITE quand on veut ;
    le DÉCOUPAGE (neutralisation en champs, coupe en clauses, destination
@@ -1047,12 +1079,51 @@ async function verser({ nom, origine, texte, html, lecture }, etape = () => {}) 
   await ecrireJson(`${horodatage} — ${nom.replace(/[\\/:*?"<>|]/g, " ").slice(0, 80)}.json`, depot, file);
   return depot;
 }
+/* ---------- 3.19 — ACTE PRÉ-DÉCOUPÉ (idée de JFD du 25/11, demande du 30/11) ----------
+   Claude découpe des actes en conversation (et compare entre eux les points de plusieurs actes) ; le résultat est un fichier
+   « .json » qui se verse comme un acte : le dépôt garde la découpe telle quelle, sans passer par le moteur de découpe, puis suit
+   le chemin habituel (neutralisation, rangement). Format :
+     { "moneta_predecoupe": 1, "nom": "…", "type_acte": "promesse-synallagmatique", "texte": "texte complet (facultatif)",
+       "structure": [ { "t": "titre", "num": "1", "texte": "Désignation", "niveau": 1 },
+                      { "t": "point", "num": "1.1", "rubrique": "1", "paras": ["…", "…"] }, … ],
+       "notes": "facultatif : cohérences et incohérences relevées entre les actes" } ---------- */
+async function verserPredecoupe(f, etape = () => {}) {
+  let o; try { o = JSON.parse(await f.text()); } catch (e) { throw new Error("fichier .json illisible"); }
+  if (!o || o.moneta_predecoupe !== 1 || !Array.isArray(o.structure)) throw new Error("ce fichier .json n'est pas une découpe préparée pour MONETA (champ « moneta_predecoupe » absent)");
+  const structure = [];
+  for (const e of o.structure) {
+    if (e?.t === "titre" && e.num && typeof e.texte === "string") structure.push({ t: "titre", num: String(e.num), texte: e.texte.trim(), niveau: Number(e.niveau) || String(e.num).split(".").length });
+    else if (e?.t === "point" && e.num && Array.isArray(e.paras) && e.paras.some(x => typeof x === "string" && x.trim()))
+      structure.push({ t: "point", num: String(e.num), rubrique: String(e.rubrique ?? (String(e.num).split(".").slice(0, -1).join(".") || "0")), paras: e.paras.filter(x => typeof x === "string" && x.trim()).map(x => x.trim()) });
+  }
+  const points = structure.filter(e => e.t === "point");
+  if (!points.length) throw new Error("la découpe préparée ne contient aucun point");
+  if (new Set(points.map(p => p.num)).size !== points.length) throw new Error("la découpe préparée contient deux points de même numéro");
+  const titres = structure.filter(e => e.t === "titre");
+  const type = PLANS[o.type_acte] ? o.type_acte : ($("type-acte").value || null);
+  const texte = typeof o.texte === "string" && o.texte.trim() ? o.texte : structure.map(e => e.t === "titre" ? e.num + " " + e.texte : e.paras.join("\n")).join("\n\n");
+  etape("enregistrement dans la file");
+  const { file } = await arborescence();
+  const id = (crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(16).slice(2));
+  const nom = String(o.nom || f.name.replace(/\.json$/i, "")).slice(0, 120);
+  const depot = { moneta: 1, id, nom, origine: "predecoupe", type_acte: type, verse_le: new Date().toISOString(), statut: "decoupe", texte, html: null, clauses: [],
+    predecoupe: { par: "Claude (conversation)", le: new Date().toISOString(), ...(typeof o.notes === "string" && o.notes.trim() ? { notes: o.notes.slice(0, 20000) } : {}) },
+    decoupe: { version: "pré-découpé", articles: titres.filter(e => e.niveau === 1).length, rubriques: titres.filter(e => e.niveau > 1).length, points: points.length, structure, controles: [], etat: "vert" } };
+  const horodatage = depot.verse_le.slice(0, 19).replace(/[:T]/g, "-");
+  await ecrireJson(`${horodatage} — ${nom.replace(/[\\/:*?"<>|]/g, " ").slice(0, 80)}.json`, depot, file);
+  return depot;
+}
 async function verserFichiers(liste) {
   cacherErreur();
   for (const f of liste) {
     const li = noterVersement(""), etape = etapeVersement(li, f.name);
     etape("lecture du fichier");
     try {
+      if (/\.json$/i.test(f.name)) {   // 3.19 — acte pré-découpé en conversation avec Claude
+        const d = await verserPredecoupe(f, etape);
+        li.className = "ok"; li.textContent = `${f.name} : acte pré-découpé versé dans la file (${libelleType(d.type_acte)}) — ${d.decoupe.points} points (${d.decoupe.articles} articles, ${d.decoupe.rubriques} rubriques), sans passer par le moteur de découpe. À neutraliser puis ranger comme d'habitude.`;
+        continue;
+      }
       const lu = await extraireTexte(f), { texte, html } = lu;
       if (lu.sansTexte?.length) { traiterScan(li, f, lu); continue; }   // 1.3 — double passe, à la main du collaborateur
       const d = await verser({ nom: f.name, origine: "fichier", texte, html }, etape);
@@ -2077,14 +2148,34 @@ async function ouvrirDepot(i) {
   document.querySelectorAll("table.file tr").forEach(tr => tr.classList.toggle("ouvert", tr.dataset.i === String(i)));
   const d = f.depot || (f.depot = await lireJson(f.id));
   remplirFiche(d);
-  $("fiche-ranger").innerHTML = "";
-  $("fiche-depot").style.display = "block";
+  $("fiche-ranger").innerHTML = ""; rg.vise = null; $("menu-depot").open = false;
+  $("fiche-depot").style.display = "block"; majBarreDepot();
   $("fiche-depot").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 // Redécouper : relance la découpe (règles à jour) et réécrit le dépôt sur le Drive
+// 3.18 — points du dépôt déjà rangés au clausier ou tranchés (écartés, doublons) : même lecture que l'ouverture du rangement
+function pointsTraitesDuDepot(clausier, depotId) {
+  const faits = new Set(Object.values(clausier?.rubriques || {}).flatMap(x => x.clauses || []).filter(c => c.source?.depot === depotId).map(c => c.point));
+  for (const e of clausier?.journal || []) if (e.depot === depotId && (e.quoi === "ecarter" || e.quoi === "doublon")) faits.add(e.point);
+  return faits;
+}
+async function compterPointsTraites(d) {
+  if (!d.decoupe?.structure?.length) return 0;                       // jamais découpé : rien n'a pu être rangé
+  if (rg.depot === d && rg.dejaRanges) return rg.points.filter(p => pointTraiteRg(p.num)).length;   // rangement ouvert : l'état à l'écran fait foi
+  if (!d.type_acte || !PLANS[d.type_acte]) return 0;                 // sans type d'acte, aucun rangement n'a été possible
+  return pointsTraitesDuDepot((await chargerType(d.type_acte)).donnees, d.id).size;
+}
 $("btn-redecouper").addEventListener("click", async () => {
   const f = etat.ouvert; if (!f?.depot) return;
-  const b = $("btn-redecouper"); b.disabled = true; b.textContent = "Découpe…";
+  const b = $("btn-redecouper"); b.disabled = true;
+  try {
+    let n; try { n = await compterPointsTraites(f.depot); }
+    catch (e) { alert("Redécoupe refusée : impossible de vérifier dans le clausier si des points de ce dépôt sont déjà rangés (" + e.message + ")."); return; }
+    if (n) { alert(`Redécoupe refusée : ${n} point${n > 1 ? "s" : ""} de ce dépôt ${n > 1 ? "sont déjà rangés ou tranchés" : "est déjà rangé ou tranché"}. Redécouper changerait la numérotation des points et romprait le lien avec le clausier.`); return; }
+    if (f.depot.predecoupe && !confirm(`« ${f.depot.nom} » a été découpé en conversation avec Claude. Le redécouper par le moteur remplacera cette découpe préparée. Continuer ?`)) return;   // 3.19
+    if (f.depot.decoupe && !f.depot.predecoupe && !confirm(`Redécouper « ${f.depot.nom} » ? La découpe est refaite avec les règles à jour ; vos coupes et fusions manuelles sont réappliquées.`)) return;
+  } finally { b.disabled = false; }
+  b.disabled = true; b.textContent = "Découpe…";
   try {
     const r = await appelerMoteur("decouper", { texte: f.depot.texte });
     f.depot.decoupe = r.decoupe; f.depot.statut = "decoupe"; delete f.depot.erreur_decoupe;
@@ -2096,7 +2187,52 @@ $("btn-redecouper").addEventListener("click", async () => {
   } catch (e) { $("fiche-note").textContent = "Redécoupe en échec : " + e.message; }
   finally { b.disabled = false; b.textContent = "Redécouper"; }
 });
-$("btn-fermer").addEventListener("click", () => { $("fiche-depot").style.display = "none"; etat.ouvert = null; document.querySelectorAll("table.file tr.ouvert").forEach(tr => tr.classList.remove("ouvert")); });
+$("btn-fermer").addEventListener("click", () => { $("fiche-depot").style.display = "none"; etat.ouvert = null; document.querySelectorAll("table.file tr.ouvert").forEach(tr => tr.classList.remove("ouvert")); majBarreDepot(); });
+/* ---------- BARRE DE TÊTE DU DÉPÔT ET NAVIGATION (3.18) ----------
+   La barre reste collée en haut pendant qu'on défile. Une fois le rangement ouvert, « Ranger dans le clausier » devient
+   « Aller au rangement » et la navigation Précédent / Suivant apparaît : elle ne s'arrête que sur les points RESTANT À TRAITER
+   (ni rangés, ni écartés, ni doublons), dans l'ordre de l'acte, avec un compteur. */
+const rangementOuvert = () => !!etat.ouvert && rg.depot === etat.ouvert.depot && !!document.querySelector("#fiche-ranger #rg-liste");
+function majBarreDepot() {
+  const ouvert = rangementOuvert(), restants = ouvert ? pointsOuverts() : [];
+  $("btn-ranger").textContent = ouvert ? "Aller au rangement" : "Ranger dans le clausier";
+  $("nav-traiter").hidden = !ouvert;
+  if (!ouvert) return;
+  document.querySelectorAll("#fiche-ranger .ranger-point.vise").forEach(b => b.classList.remove("vise"));
+  const i = restants.findIndex(b => b.dataset.point === rg.vise);
+  if (i >= 0) restants[i].classList.add("vise");
+  $("nav-compte").textContent = !restants.length ? "Tout est traité" : i >= 0 ? `${i + 1} sur ${restants.length} à traiter` : `${restants.length} à traiter`;
+  const ordre = rg.points.map(p => p.num), pos = ordre.indexOf(rg.vise);
+  // le point visé vient d'être traité (ou aucun n'est visé) : on se repère par l'ordre de l'acte
+  const avant = i >= 0 ? i > 0 : restants.some(b => ordre.indexOf(b.dataset.point) < pos);
+  const apres = i >= 0 ? i < restants.length - 1 : restants.some(b => pos < 0 || ordre.indexOf(b.dataset.point) > pos);
+  $("nav-prec").disabled = !avant; $("nav-suiv").disabled = !apres;
+}
+function allerAuPoint(num) {
+  const b = pointsOuverts().find(x => x.dataset.point === num); if (!b) return;
+  rg.vise = num; document.querySelectorAll("#fiche-ranger .ranger-point.reprise").forEach(x => x.classList.remove("reprise"));
+  if (clavierActif()) { rg.courant = num; marquerCourant(false); }
+  majBarreDepot(); if (b.scrollIntoView) b.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+function naviguer(sens) {
+  const restants = pointsOuverts(); if (!restants.length) return;
+  const i = restants.findIndex(b => b.dataset.point === rg.vise);
+  let cible;
+  if (i >= 0) cible = restants[i + sens];
+  else {
+    const ordre = rg.points.map(p => p.num), pos = ordre.indexOf(rg.vise);
+    cible = sens > 0 ? (restants.find(b => ordre.indexOf(b.dataset.point) > pos) || (pos < 0 ? restants[0] : null))
+                     : [...restants].reverse().find(b => ordre.indexOf(b.dataset.point) < pos);
+    if (sens > 0 && pos < 0) { const n = prochainPointRg(); cible = restants.find(b => b.dataset.point === n) || restants[0]; }
+  }
+  if (cible) allerAuPoint(cible.dataset.point);
+}
+$("nav-prec").addEventListener("click", () => naviguer(-1));
+$("nav-suiv").addEventListener("click", () => naviguer(1));
+$("lien-haut").addEventListener("click", e => { e.preventDefault(); $("fiche-depot").scrollIntoView?.({ behavior: "smooth", block: "start" }); });
+document.addEventListener("click", e => { const m = $("menu-depot"); if (m.open && !m.contains(e.target)) m.open = false; });
+// le rangement se redessine à chaque décision : la barre suit, sans toucher aux fonctions de rangement
+if (typeof MutationObserver !== "undefined") new MutationObserver(() => majBarreDepot()).observe($("fiche-ranger"), { childList: true });
 /* ============================================================
    RANGEMENT (0.6) — de la fiche d'un dépôt vers le clausier
    Le moteur propose une rubrique et une 2ᵉ candidate par point (mots-clés) ;
@@ -3207,7 +3343,7 @@ async function soumettreDeplacement(h, direct) {
    Un clic dit ce qui est réellement en ligne : version de la page, version du serveur et de la règle de neutralisation, moteurs, code
    d'administrateur posé ou non, clé de l'API, réglages du navigateur, taille de chaque clausier. Un décalage entre la page et le serveur
    (fichier du dossier api oublié) est signalé. « Copier » met le texte dans le presse-papiers pour le coller dans un message. */
-const VERSION_PAGE = "3.17.4", SERVEUR_ATTENDU = "2.6", NEUTRALISATION_ATTENDUE = "1.2";
+const VERSION_PAGE = "3.19", SERVEUR_ATTENDU = "2.7", NEUTRALISATION_ATTENDUE = "1.2";
 async function diagnostic() {
   const r = [], ajouter = (niveau, libelle, detail) => r.push({ niveau, libelle, detail });
   ajouter("ok", "Page", `version ${VERSION_PAGE}`);
@@ -3768,7 +3904,10 @@ function validerGroupe(cle) {
   return trancherSimultane(items, cle);
 }
 
-$("btn-ranger").addEventListener("click", ouvrirRangement);
+$("btn-ranger").addEventListener("click", () => {   // 3.18 — rangement déjà ouvert : on y descend, sans relancer la lecture du clausier
+  if (rangementOuvert()) { $("fiche-ranger").scrollIntoView?.({ behavior: "smooth", block: "start" }); return; }
+  rg.vise = null; ouvrirRangement();
+});
 // Type d'acte choisi dans la fiche : enregistré sur le dépôt (un dépôt versé « à reconnaître » peut ainsi être rangé)
 $("fiche-type").addEventListener("change", async e => {
   const f = etat.ouvert; if (!f?.depot) return;
@@ -4188,7 +4327,51 @@ async function modifierClausier(changement, fichier = cl.fichier) {
   frais.modifie_le = new Date().toISOString();
   await ecrireClausier(fichier, frais);   // 3.8 — seules les rubriques touchées sont réécrites
   if (fichier === cl.fichier) cl.donnees = frais;
+  // 3.19 — toute clause qui vient d'entrer au clausier reçoit son nuage, en arrière-plan
+  const rangees = (frais.journal || []).slice(avant).filter(e => e.quoi === "ranger" && e.rubrique).map(e => e.rubrique);
+  if (rangees.length) planifierNuages(fichier, rangees);
   return frais;
+}
+/* ---------- 3.19 — NUAGE DE MOTS ET D'IDÉES (arbitrage de JFD du 30/11/2026) ----------
+   Chaque clause gardée reçoit, juste après son rangement et sans bloquer la suite, le nuage des mots et des idées qui
+   permettent de la retrouver (mots du juriste, mots du client, situations, marques qui la distinguent). Rangé dans la
+   clause (champ « nuage »), corrigeable dans la fiche, lu par COMMENTE. Lots de huit clauses par appel. ---------- */
+const termesNuage = t => [...new Set(String(t || "").split(/[,;\n]/).map(x => x.replace(/\s+/g, " ").trim()).filter(x => x && x.length <= 80))].slice(0, 30);
+const pluriel = (n, un, plusieurs) => n + " " + (n > 1 ? plusieurs : un);
+const nuagesEnAttente = new Map();   // fichier → Set de rubriques
+let minuteurNuages = null;
+function planifierNuages(fichier, rids) {
+  const s = nuagesEnAttente.get(fichier) || new Set(); rids.forEach(r => s.add(r)); nuagesEnAttente.set(fichier, s);
+  clearTimeout(minuteurNuages);
+  minuteurNuages = setTimeout(async () => {
+    const lots = [...nuagesEnAttente]; nuagesEnAttente.clear();
+    for (const [f, ens] of lots) { try { await faireNuages(f, [...ens]); } catch (e) { console.warn("Nuages non dressés :", e); } }
+  }, 4000);
+}
+async function faireNuages(fichier, rids, { force = false } = {}) {
+  const f0 = await lireClausier(fichier), aFaire = [];
+  for (const rid of rids) {
+    const r = f0.rubriques[rid]; if (!r) continue;
+    (r.clauses || []).filter(c => c.id && c.texte && !(Array.isArray(c.nuage) && c.nuage.length)).forEach(c => aFaire.push({ id: c.id, texte: c.texte, rubrique: rid + " " + (r.titre || ""), rid }));
+  }
+  if (!aFaire.length) return 0;
+  if (!force && aFaire.length > 40) aFaire.length = 40;   // garde-fou en arrière-plan ; le reste se fait à la main par « Faire les nuages manquants »
+  let n = 0;
+  for (let i = 0; i < aFaire.length; i += 8) {
+    const lot = aFaire.slice(i, i + 8);
+    const rep = await appelerMoteur("nuage", { clauses: lot.map(({ id, texte, rubrique }) => ({ id, texte: texte.slice(0, 4000), rubrique })), type: libelleType(f0.type || cl.type) });
+    const nuages = rep.nuage?.nuages || {}, le = new Date().toISOString();
+    if (!Object.keys(nuages).length) continue;
+    await modifierClausier(f => {
+      for (const x of lot) {
+        const c = f.rubriques[x.rid]?.clauses.find(y => y.id === x.id), t = nuages[x.id];
+        if (!c || !Array.isArray(t) || !t.length || (Array.isArray(c.nuage) && c.nuage.length)) continue;
+        c.nuage = t.slice(0, 30); c.nuage_par = "Claude"; c.nuage_le = le; n++;
+      }
+      (f.journal ||= []).push({ quand: le, quoi: "nuage", clauses: lot.map(x => x.id), cout: rep.nuage?.cout || 0 });
+    }, fichier);
+  }
+  return n;
 }
 // Clause étoile : CHOISIE À LA MAIN (09/10/2026) et épinglée en tête ; les autres suivent,
 // la plus souvent rencontrée d'abord, à égalité la plus récente. Les compteurs n'élisent jamais l'étoile.
@@ -4551,6 +4734,8 @@ function carteClause(c, etoile, opts = {}) {
     ${c.commentaire ? `<p class="commentaire">${echapper(c.commentaire)}</p>` : ""}
     ${c.indication?.texte ? `<details class="pourquoi"><summary>Pourquoi cette variante</summary><p>${echapper(c.indication.texte)}
       <span class="qui"> — ${c.indication.par === "Claude" ? `rédigé par Claude${c.indication.reference ? `, par rapport à ${echapper(c.indication.reference)}` : ""}` : "corrigé à la main"}</span></p></details>` : ""}
+    ${Array.isArray(c.nuage) && c.nuage.length ? `<details class="nuage"><summary>Nuage de mots et d'idées (${c.nuage.length})</summary><div class="termes">${c.nuage.map(t => `<span class="terme">${echapper(t)}</span>`).join("")}</div>
+      <span class="qui">${c.nuage_par === "main" ? "corrigé à la main" : "dressé par Claude"}${c.nuage_le ? " le " + echapper(new Date(c.nuage_le).toLocaleDateString("fr-FR")) : ""}</span></details>` : ""}
     <p class="source">${c.id ? echapper(c.id) + ", " : ""}${c.source?.nom ? "tirée de « " + echapper(c.source.nom) + " »" : ""}${c.source?.date ? ", " + echapper(c.source.date) : ""} ; ${compteurs}</p>
     ${lectureSeule() && c.id ? `<div class="gestes">
       <label class="panier-case"><input type="checkbox" data-panier="${echapper(c.id)}"${cl.panier.has(c.id) ? " checked" : ""}> Sélectionner pour l'envoi</label>
@@ -4574,6 +4759,7 @@ function ficheEdition(c) {
       <div><div class="lib">Nature</div><select data-champ="nature" aria-label="Nature">${opt(NATURES_CONNUES, c.nature, "non renseignée")}</select></div></div>
     <div><div class="lib">Commentaire (situation où la clause a servi, précaution d'emploi…)</div><textarea data-champ="commentaire" aria-label="Commentaire">${echapper(c.commentaire || "")}</textarea></div>
     <div><div class="lib">Pourquoi cette variante (ce qu'elle change sur le fond)</div><textarea data-champ="indication" aria-label="Pourquoi cette variante" rows="2">${echapper(c.indication?.texte || "")}</textarea></div>
+    <div><div class="lib">Nuage de mots et d'idées (termes séparés par des virgules : mots du juriste, mots du client, situations, ce qui distingue la clause)</div><textarea data-champ="nuage" aria-label="Nuage de mots et d'idées" rows="3">${echapper((Array.isArray(c.nuage) ? c.nuage : []).join(", "))}</textarea></div>
     <div class="boutons"><button class="bouton" data-enregistrer-fiche>Enregistrer</button><button class="bouton secondaire" data-annuler-fiche>Annuler</button></div>
   </div>`;
 }
@@ -4583,6 +4769,7 @@ async function enregistrerFiche(zone, idClause) {
   const sens = zone.querySelector('[data-champ="sens"]').value || null, nature = zone.querySelector('[data-champ="nature"]').value || null;
   const commentaire = zone.querySelector('[data-champ="commentaire"]').value.trim();
   const indication = zone.querySelector('[data-champ="indication"]')?.value.trim() ?? null;
+  const nuageSaisi = zone.querySelector('[data-champ="nuage"]')?.value ?? null;   // 3.19
   zone.querySelectorAll("button,input,select,textarea").forEach(x => x.disabled = true);
   try {
     await modifierClausier(f => {
@@ -4591,6 +4778,7 @@ async function enregistrerFiche(zone, idClause) {
       c.contextes = contextes; c.sens = sens; c.nature = nature; c.commentaire = commentaire; c.fiche_modifiee_le = new Date().toISOString();
       if (codeSens(sens) !== sensAvant || etatAvant) { delete c.sens_etat; c.sens_le = c.fiche_modifiee_le; if (droits.nom) c.sens_par = droits.nom;   // 3.15
         (f.journal ||= []).push({ quand: c.fiche_modifiee_le, quoi: "etiqueter", rubrique: rid, clause: idClause, sens: codeSens(sens), ...(droits.nom ? { par: droits.nom } : {}) }); }
+      if (nuageSaisi !== null) { const n = termesNuage(nuageSaisi); if (n.join("|") !== (Array.isArray(c.nuage) ? c.nuage : []).join("|")) { if (n.length) { c.nuage = n; c.nuage_par = "main"; c.nuage_le = new Date().toISOString(); } else { delete c.nuage; delete c.nuage_par; delete c.nuage_le; } } }   // 3.19
       if (indication !== null && indication !== (c.indication?.texte || "")) c.indication = indication ? { ...(c.indication || {}), texte: indication, par: "main", le: new Date().toISOString() } : undefined;
       (f.journal ||= []).push({ quand: new Date().toISOString(), quoi: "fiche", rubrique: rid, clause: idClause });
     });
@@ -4641,6 +4829,7 @@ function dessinerRubrique() {
         ${clauses.length ? clauses.map(c => carteClause(c, c.id === etoile, { comparable: clauses.length > 1, comparee: cl.comparer.includes(c.id), choisieLe: c.id === etoile ? r.etoile.choisie_le : null, edition: !lectureSeule() && cl.edition === c.id })).join("")
           : `<p class="vide" style="text-align:left;padding:10px 0">Aucune clause rangée ici pour l'instant. Les clauses arrivent par l'onglet « À traiter », une fois validées.</p>`}
       </div>
+      ${!lectureSeule() && droits.admin.size && clauses.some(c => c.id && !(Array.isArray(c.nuage) && c.nuage.length)) ? `<p class="nuages-manquants"><button class="bouton secondaire" id="cl-nuages">Faire les nuages manquants (${clauses.filter(c => c.id && !(Array.isArray(c.nuage) && c.nuage.length)).length})</button> <span id="cl-nuages-etat" aria-live="polite"></span></p>` : ""}
       <aside class="cl-ia">${blocAppui(r)}${blocPropositions(r)}
       </aside>
     </div></section>`;
@@ -4663,6 +4852,11 @@ function dessinerRubrique() {
   }));
   $("cl-fermer-compare")?.addEventListener("click", () => { cl.comparer = []; dessinerRubrique(); });
   brancherPanier(zoneR);
+  $("cl-nuages")?.addEventListener("click", async (ev) => {   // 3.19
+    const b = ev.currentTarget, e = $("cl-nuages-etat"); b.disabled = true; e.textContent = "Claude dresse les nuages…";
+    try { const n = await faireNuages(cl.fichier, [cl.ouverte], { force: true }); e.textContent = n ? pluriel(n, "nuage dressé", "nuages dressés") + "." : "Aucun nuage à dresser."; dessinerRubrique(); }
+    catch (x) { e.textContent = "Nuages en échec : " + (x.message || x); b.disabled = false; }
+  });
   zoneR.querySelectorAll("[data-editer]").forEach(b => b.addEventListener("click", () => {
     cl.edition = b.dataset.editer; cl.ctxAjoutes = []; dessinerRubrique();
     zoneR.querySelector(".fiche-edit select")?.focus();
