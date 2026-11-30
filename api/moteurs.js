@@ -4,6 +4,7 @@
 //   POST /api/moteurs  { action: "decouper", texte }                → moteur de DÉCOUPE (en service)
 //                      { action: "ranger", points, rubriques, … }   → moteur de RANGEMENT (en service, 0.6)
 //                      { action: "assistant", question, plan, … } → ASSISTANT DE CLASSEMENT (3.7) : répond et propose, n'écrit rien
+//                      { action: "nuage", clauses: [{ id, texte, rubrique }], type } → NUAGE de mots et d'idées de chaque clause (3.19)
 //                      comparaison : faite DANS LE NAVIGATEUR depuis la 1.5 (mot à mot) et la 1.6 (sens), aucune action serveur
 //   GET  /api/moteurs                                               → état des moteurs
 // Les règles tournent ici, côté serveur : la page envoie le texte et ne reçoit
@@ -16,10 +17,11 @@ import { neutraliser, VERSION_NEUTRALISATION } from "./_neutraliser.js";
 import { indiquer, VERSION_INDICATION } from "./_indication.js";
 import { proposer, VERSION_PROPOSITION } from "./_proposer.js";
 import { repondre, VERSION_ASSISTANT } from "./_assistant.js";
+import { nuager, VERSION_NUAGE } from "./_nuage.js";   // 3.19
 import { timingSafeEqual } from "node:crypto";
 import { verifierPersonne } from "./_acces.js";
 
-const ACTIONS = { decouper: "découpe", ranger: "rangement", lire: "lecture des pages scannées", neutraliser: "neutralisation", indication: "indication de variante", proposer: "propositions de l'IA", assistant: "assistant de classement", comparer: "comparaison", acces: "contrôle du code d'administrateur" };
+const ACTIONS = { decouper: "découpe", ranger: "rangement", lire: "lecture des pages scannées", neutraliser: "neutralisation", indication: "indication de variante", nuage: "nuage de mots", proposer: "propositions de l'IA", assistant: "assistant de classement", comparer: "comparaison", acces: "contrôle du code d'administrateur" };
 // 2.4 — code d'administrateur : posé dans la variable MONETA_CODE_ADMIN du projet Vercel, jamais dans la page.
 // Sans variable, personne n'est administrateur (refus par défaut).
 function codeValide(code) {
@@ -32,13 +34,14 @@ const TAILLE_MAX = 3_000_000;   // caractères : un acte fait rarement plus de 3
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
-  if (req.method === "GET") return res.status(200).json({ moneta: { version: "2.6", garde: "CARNET",
+  if (req.method === "GET") return res.status(200).json({ moneta: { version: "2.7", garde: "CARNET",
     moteurs: { decouper: { etat: "en service", version: VERSION_DECOUPE },
                ranger: { etat: "en service", version: VERSION_RANGEMENT },
                lire: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_LECTURE, ...tarif() },
                neutraliser: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_NEUTRALISATION },
                indication: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_INDICATION },
                proposer: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_PROPOSITION },
+               nuage: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_NUAGE },
                assistant: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_ASSISTANT },
                comparer: { etat: "dans le navigateur", version: "mot à mot 1.0 + sens 1.0" },
                acces: { etat: process.env.MONETA_CODE_ADMIN ? "en service" : "code absent" } } } });
@@ -93,6 +96,13 @@ export default async function handler(req, res) {
     if (typeof reference !== "string" || typeof variante !== "string" || !reference.trim() || !variante.trim()) return res.status(400).json({ erreur: { code: "textes", message: "Deux textes sont nécessaires." } });
     try { return res.status(200).json({ indication: await indiquer({ reference, variante, rubrique }) }); }
     catch (e) { return res.status(e.code === "cle" ? 503 : 502).json({ erreur: { code: e.code || "indication", message: "Indication en échec : " + (e.message || e) } }); }
+  }
+  if (action === "nuage") {   // 3.19 — nuage de mots et d'idées, douze clauses au plus par appel
+    const { clauses, type } = corps;
+    if (!Array.isArray(clauses) || !clauses.length || clauses.some(c => !c || typeof c.texte !== "string" || !c.id)) return res.status(400).json({ erreur: { code: "clauses", message: "Aucune clause à traiter." } });
+    if (clauses.length > 12 || clauses.reduce((n, c) => n + c.texte.length, 0) > 40000) return res.status(400).json({ erreur: { code: "lot", message: "Lot trop long (douze clauses et 40 000 signes au plus)." } });
+    try { return res.status(200).json({ nuage: await nuager({ clauses, type }) }); }
+    catch (e) { return res.status(e.code === "cle" ? 503 : 502).json({ erreur: { code: e.code || "nuage", message: "Nuage en échec : " + (e.message || e) } }); }
   }
   if (action === "neutraliser") {
     const { points, nom, type, champs } = corps;   // 3.10 — catalogue des champs du cabinet, transmis à Claude
