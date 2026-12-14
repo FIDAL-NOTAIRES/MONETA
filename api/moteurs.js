@@ -20,8 +20,39 @@ import { repondre, VERSION_ASSISTANT } from "./_assistant.js";
 import { nuager, VERSION_NUAGE } from "./_nuage.js";   // 3.19
 import { timingSafeEqual } from "node:crypto";
 import { verifierPersonne } from "./_acces.js";
+import { neon } from "@neondatabase/serverless";   // 2.8 (14/12/2026) — instantané du clausier pour FIDAL Test
 
-const ACTIONS = { decouper: "découpe", ranger: "rangement", lire: "lecture des pages scannées", neutraliser: "neutralisation", indication: "indication de variante", nuage: "nuage de mots", proposer: "propositions de l'IA", assistant: "assistant de classement", comparer: "comparaison", acces: "contrôle du code d'administrateur" };
+const ACTIONS = { decouper: "découpe", ranger: "rangement", lire: "lecture des pages scannées", neutraliser: "neutralisation", indication: "indication de variante", nuage: "nuage de mots", proposer: "propositions de l'IA", assistant: "assistant de classement", comparer: "comparaison", acces: "contrôle du code d'administrateur",
+  publier_test: "publication pour les testeurs", lire_test: "lecture de la version des testeurs" };
+/* 2.8 (14/12/2026, JFD « go ») — MONETA DANS FIDAL TEST : le clausier vit dans le Drive de l'administrateur (droit
+   drive.file), qu'un testeur ne peut pas lire. L'administrateur PUBLIE donc un INSTANTANÉ (plan, étoiles et variantes,
+   textes neutralisés seulement) dans la base Neon du projet (table moneta_test, une ligne par type d'acte) ;
+   « Monter un acte » le lit en mode ?montage, pour toute personne qui a MONETA dans CARNET. Variable : DATABASE_URL. */
+const TYPES_TEST = new Set(["promesse-unilaterale", "promesse-synallagmatique"]);
+const TAILLE_INSTANTANE = 4_000_000;   // octets, sous la limite de 4,5 Mo des fonctions Vercel
+let _tableTest = false;
+function baseTest() {
+  if (!process.env.DATABASE_URL) { const e = new Error("Base absente : la variable DATABASE_URL n'est pas posée sur le projet moneta (base Neon à relier)."); e.statut = 503; throw e; }
+  return neon(process.env.DATABASE_URL);
+}
+async function tableTest(sql) {
+  if (_tableTest) return;
+  await sql`CREATE TABLE IF NOT EXISTS moneta_test (type text PRIMARY KEY, contenu jsonb NOT NULL, publie_le timestamptz NOT NULL DEFAULT now(), publie_par text)`;
+  _tableTest = true;
+}
+// ne garde de l'instantané que ce que « Monter un acte » affiche : jamais le texte d'origine (non neutralisé)
+function nettoyerInstantane(d) {
+  const t = v => String(v ?? "").slice(0, 200000);
+  const rubriques = {};
+  for (const [id, r] of Object.entries(d?.rubriques || {})) {
+    rubriques[id] = { id: t(r.id || id).slice(0, 40), titre: t(r.titre).slice(0, 300), option: !!r.option,
+      ...(r.etoile?.clause ? { etoile: { clause: t(r.etoile.clause).slice(0, 60) } } : {}),
+      clauses: (Array.isArray(r.clauses) ? r.clauses : []).map(c => ({ id: t(c.id).slice(0, 60), texte: t(c.texte),
+        ...(c.indication?.texte ? { indication: { texte: t(c.indication.texte).slice(0, 1000) } } : {}) })) };
+  }
+  return { reference: t(d?.reference).slice(0, 300), articles: (Array.isArray(d?.articles) ? d.articles : []).map(a => ({ num: Number(a.num) || 0, titre: t(a.titre).slice(0, 300),
+    rubriques: (Array.isArray(a.rubriques) ? a.rubriques : []).map(x => t(x).slice(0, 40)).filter(x => rubriques[x]) })), rubriques };
+}
 // 2.4 — code d'administrateur : posé dans la variable MONETA_CODE_ADMIN du projet Vercel, jamais dans la page.
 // Sans variable, personne n'est administrateur (refus par défaut).
 function codeValide(code) {
@@ -34,7 +65,7 @@ const TAILLE_MAX = 3_000_000;   // caractères : un acte fait rarement plus de 3
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
-  if (req.method === "GET") return res.status(200).json({ moneta: { version: "2.7", garde: "CARNET",
+  if (req.method === "GET") return res.status(200).json({ moneta: { version: "2.8", garde: "CARNET", base_testeurs: process.env.DATABASE_URL ? "branchée" : "absente",
     moteurs: { decouper: { etat: "en service", version: VERSION_DECOUPE },
                ranger: { etat: "en service", version: VERSION_RANGEMENT },
                lire: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_LECTURE, ...tarif() },
@@ -61,6 +92,29 @@ export default async function handler(req, res) {
     if (codeValide(corps.code)) return res.status(200).json({ acces: { ok: true } });
     await new Promise(r => setTimeout(r, 600));   // ralentit les essais au hasard
     return res.status(403).json({ erreur: { code: "code", message: "Code incorrect." } });
+  }
+  if (action === "publier_test" || action === "lire_test") {
+    const type = String(corps.type || "");
+    if (!TYPES_TEST.has(type)) return res.status(400).json({ erreur: { code: "type", message: "Type d'acte non ouvert aux testeurs." } });
+    try {
+      const sql = baseTest(); await tableTest(sql);
+      if (action === "publier_test") {
+        if (!codeValide(corps.code)) return res.status(403).json({ erreur: { code: "droits", message: "Publication réservée aux administrateurs : identifiez-vous avec votre code." } });
+        const contenu = nettoyerInstantane(corps.donnees);
+        const n = Object.values(contenu.rubriques).reduce((s, r) => s + r.clauses.length, 0);
+        if (!contenu.articles.length || !n) return res.status(400).json({ erreur: { code: "vide", message: "Instantané vide : rien à publier." } });
+        const json = JSON.stringify(contenu);
+        if (Buffer.byteLength(json) > TAILLE_INSTANTANE) return res.status(413).json({ erreur: { code: "taille", message: "Instantané trop lourd pour être publié d'un coup." } });
+        const pp = qui.personne, par = (typeof pp === "string" ? pp : [pp?.prenom, pp?.nom].filter(Boolean).join(" ")).slice(0, 120) || null;
+        await sql`INSERT INTO moneta_test (type, contenu, publie_le, publie_par) VALUES (${type}, ${json}::jsonb, now(), ${par})
+          ON CONFLICT (type) DO UPDATE SET contenu = EXCLUDED.contenu, publie_le = now(), publie_par = EXCLUDED.publie_par`;
+        return res.status(200).json({ publie: { type, clauses: n, publie_le: new Date().toISOString() } });
+      }
+      const r = corps.resume ? await sql`SELECT publie_le, publie_par FROM moneta_test WHERE type = ${type}`
+        : await sql`SELECT contenu, publie_le, publie_par FROM moneta_test WHERE type = ${type}`;
+      if (!r.length) return res.status(404).json({ erreur: { code: "absent", message: "Aucune version de ce clausier n'a encore été publiée pour les testeurs." } });
+      return res.status(200).json({ type, publie_le: r[0].publie_le, publie_par: r[0].publie_par, ...(corps.resume ? {} : { donnees: r[0].contenu }) });
+    } catch (e) { return res.status(e.statut || 500).json({ erreur: { code: "base", message: e.statut ? e.message : "Base des testeurs : " + String(e.message || e).slice(0, 200) } }); }
   }
   if (action === "proposer" && !codeValide(corps.code)) return res.status(403).json({ erreur: { code: "droits", message: "Cette action est réservée aux administrateurs : identifiez-vous avec votre code." } });
 
