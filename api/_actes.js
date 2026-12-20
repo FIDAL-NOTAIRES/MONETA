@@ -11,10 +11,12 @@
 // prénom et nom. Le fichier commence par un tiret bas : Vercel n'en fait pas une adresse publique.
 import { neon } from "@neondatabase/serverless";
 import { analyserNegocie, etatNegocie, delais } from "./_negocie.js";
+import { relireCoherence } from "./_coherence.js";
 
 let _table = false, _sql = null;
 export function _injecter(f) { _sql = f; _table = false; }   // pour les essais hors ligne
 let _analyse = null; export function _injecterAnalyse(f) { _analyse = f; }   // essais : Claude simulé
+let _relire = null; export function _injecterRelecture(f) { _relire = f; }   // essais
 let _suiviNegocie = null; export function _injecterSuiviNegocie(f) { _suiviNegocie = f; }   // essais : SUIVI simulé
 function base() {
   if (_sql) return _sql;
@@ -33,6 +35,7 @@ async function table(sql) {
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS retours jsonb NOT NULL DEFAULT '[]'::jsonb`;   // lot 4 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS negocie jsonb NOT NULL DEFAULT '{}'::jsonb`;   // 3.30 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS annexes jsonb NOT NULL DEFAULT '[]'::jsonb`;   // 3.34 (20/12/2026)
+  await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS coherence jsonb`;   // 3.35 (20/12/2026)
   // lot 5 (20/12/2026) : corrections de clause proposées depuis un acte en cours, à trancher par un administrateur
   await sql`CREATE TABLE IF NOT EXISTS moneta_correction (id serial PRIMARY KEY, acte_id integer NOT NULL, type text NOT NULL,
     rubrique text NOT NULL, rubrique_titre text, clause_ref text, texte text NOT NULL, circonstances text NOT NULL, dossier text,
@@ -60,7 +63,7 @@ function vue(a, qui) {
   const ouvert = new Date(a.ouvert_le).getTime(), envoi = a.premier_envoi_le ? new Date(a.premier_envoi_le).getTime() : null;
   return { id: a.id, type: a.type, suivi_id: a.suivi_id, dossier_numero: a.dossier_numero, dossier_intitule: a.dossier_intitule,
     membres: a.membres, cree_par: a.cree_par, ouvert_le: a.ouvert_le, premier_envoi_le: a.premier_envoi_le, clos_le: a.clos_le,
-    versions: a.versions, choix: a.choix, annexes: a.annexes || [], signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
+    versions: a.versions, choix: a.choix, annexes: a.annexes || [], coherence: a.coherence || null, signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
     demandes_attente: (a.demandes || []).filter(d => d.statut === "attente").length,
     au_notaire: (() => { const q = (a.negocie?.questions_notaire || []).filter(x => x.statut === "attente").map(x => delais(x.envoyee_le));
       return { attente: q.length, relancees: q.filter(x => x.relance).length, a_voir: q.filter(x => x.prevenir_collaborateur).length }; })(),
@@ -358,6 +361,19 @@ export async function actes(action, corps, qui) {
       manuelle: !!x.manuelle, fichier: x.fichier ? { nom: t(x.fichier.nom, 160), taille: Math.max(0, Math.min(2e9, Number(x.fichier.taille) || 0)) } : null })).filter(x => x.cle);
     await sql`UPDATE moneta_acte SET annexes = ${JSON.stringify(l)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
     return { statut: 200, corps: { annexes: l } };
+  }
+  /* 3.35 — RELECTURE DE COHÉRENCE par Claude (arbitrage de JFD du 18/12) : le texte du projet est relu ; la relecture est
+     gardée avec l'empreinte du texte, pour ne pas la refaire (ni la payer) tant que le projet n'a pas changé. */
+  if (action === "acte_coherence") {
+    const texte = String(corps.texte ?? "").slice(0, 150000), empreinte = t(corps.empreinte, 80);
+    if (texte.trim().length < 200) return { statut: 400, erreur: { code: "texte", message: "Projet trop court pour une relecture." } };
+    if (!corps.forcer && a.coherence?.empreinte && a.coherence.empreinte === empreinte) return { statut: 200, corps: { coherence: a.coherence, deja: true } };
+    let r;
+    try { r = await (_relire || relireCoherence)({ texte, type: a.type }); }
+    catch (e) { return { statut: e.code === "cle" ? 503 : 502, erreur: { code: e.code || "coherence", message: "Relecture de cohérence en échec : " + (e.message || e) } }; }
+    const c = { le: new Date().toISOString(), par, empreinte, points: r.points, cout: r.cout || 0, moment: t(corps.moment, 20) || "assemblage" };
+    await sql`UPDATE moneta_acte SET coherence = ${JSON.stringify(c)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { coherence: c } };
   }
   if (action === "acte_clore") {
     await sql`UPDATE moneta_acte SET clos_le = now(), maj_le = now() WHERE id = ${a.id}`;
