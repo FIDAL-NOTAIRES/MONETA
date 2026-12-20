@@ -1,0 +1,113 @@
+// MONETA — api/_actes.js — ACTES EN COURS (bloc C, socle, 20/12/2026 ; arbitrage de JFD du 20/12 à 17 h 53, « ok »).
+//
+// Un acte en cours est enregistré dans la base Neon du projet (table moneta_acte), rattaché à un dossier de SUIVI
+// (numéro, intitulé) qui donne d'office le notaire et les collaborateurs. On y garde :
+//   - les CHOIX de clauses de « Monter un acte » (au lieu du seul poste) ;
+//   - le CHRONOMÈTRE : ouverture de l'acte → premier projet envoyé (arbitrage du 18/12 : mesurer le temps gagné) ;
+//   - les VERSIONS du projet, numérotées v1, v2… avec leur date et leurs destinataires (arbitrage du 18/12).
+// DROITS (arbitrage du 18/12) : le notaire et les collaborateurs du dossier ; l'administrateur général voit tout ;
+// les autres reçoivent un refus — la demande d'accès d'un clic viendra au lot suivant.
+// La personne est reconnue par sa connexion CARNET (prénom et nom) ; les membres du dossier sont rapprochés par
+// prénom et nom. Le fichier commence par un tiret bas : Vercel n'en fait pas une adresse publique.
+import { neon } from "@neondatabase/serverless";
+
+let _table = false, _sql = null;
+export function _injecter(f) { _sql = f; _table = false; }   // pour les essais hors ligne
+function base() {
+  if (_sql) return _sql;
+  if (!process.env.DATABASE_URL) { const e = new Error("Base absente : la variable DATABASE_URL n'est pas posée sur le projet moneta."); e.statut = 503; throw e; }
+  return neon(process.env.DATABASE_URL);
+}
+async function table(sql) {
+  if (_table) return;
+  await sql`CREATE TABLE IF NOT EXISTS moneta_acte (
+    id serial PRIMARY KEY, type text NOT NULL, suivi_id integer, dossier_numero text, dossier_intitule text NOT NULL,
+    membres jsonb NOT NULL DEFAULT '[]'::jsonb, cree_par text, ouvert_le timestamptz NOT NULL DEFAULT now(),
+    choix jsonb NOT NULL DEFAULT '{}'::jsonb, versions jsonb NOT NULL DEFAULT '[]'::jsonb,
+    premier_envoi_le timestamptz, clos_le timestamptz, maj_le timestamptz NOT NULL DEFAULT now())`;
+  _table = true;
+}
+const TYPES = new Set(["promesse-unilaterale", "promesse-synallagmatique", "vente", "donation-immeuble", "donation-parts", "statuts-sci"]);
+const t = (v, n) => String(v ?? "").trim().slice(0, n);
+export const cleNom = (prenom, nom) => (String(prenom || "") + " " + String(nom || "")).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]+/g, " ").trim();
+const nomDe = p => (typeof p === "string" ? p : [p?.prenom, p?.nom].filter(Boolean).join(" ")).slice(0, 120);
+
+function estMembre(acte, qui) {
+  if (qui.admin) return true;
+  const k = cleNom(qui.personne?.prenom, qui.personne?.nom);
+  return !!k && (acte.membres || []).some(m => cleNom(m.prenom, m.nom) === k);
+}
+function vue(a, qui) {
+  const ouvert = new Date(a.ouvert_le).getTime(), envoi = a.premier_envoi_le ? new Date(a.premier_envoi_le).getTime() : null;
+  return { id: a.id, type: a.type, suivi_id: a.suivi_id, dossier_numero: a.dossier_numero, dossier_intitule: a.dossier_intitule,
+    membres: a.membres, cree_par: a.cree_par, ouvert_le: a.ouvert_le, premier_envoi_le: a.premier_envoi_le, clos_le: a.clos_le,
+    versions: a.versions, choix: a.choix, membre: estMembre(a, qui),
+    chrono_minutes: Math.round(((envoi || Date.now()) - ouvert) / 60000), chrono_arrete: !!envoi };
+}
+
+// Dossiers de SUIVI (lecture seule), par la clé partagée MONETA_CLE posée sur les deux projets
+async function dossiersSuivi() {
+  const url = String(process.env.SUIVI_URL || "https://suivi-pi-orcin.vercel.app").replace(/\/+$/, "") + "/api/suivi?action=dossiers_moneta";
+  if (!process.env.MONETA_CLE) return { non_configure: true, dossiers: [] };
+  let r;
+  try { r = await fetch(url, { headers: { "x-moneta-cle": process.env.MONETA_CLE }, signal: AbortSignal.timeout(8000) }); }
+  catch { return { injoignable: true, dossiers: [] }; }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return { refuse: true, message: j?.erreur || "SUIVI refuse la lecture.", dossiers: [] };
+  return { dossiers: Array.isArray(j.dossiers) ? j.dossiers : [] };
+}
+
+export async function actes(action, corps, qui) {
+  const sql = base(); await table(sql);
+  const par = nomDe(qui.personne) || null;
+  const nonMembre = () => ({ statut: 403, erreur: { code: "membre", message: "Cet acte est réservé au notaire et aux collaborateurs du dossier. La demande d'accès arrive au prochain lot ; d'ici là, voyez le notaire." } });
+  const charger = async id => { const [a] = await sql`SELECT * FROM moneta_acte WHERE id = ${Number(id) || 0}`; return a || null; };
+
+  if (action === "acte_dossiers") return { statut: 200, corps: await dossiersSuivi() };
+
+  if (action === "acte_lister") {
+    const lignes = await sql`SELECT * FROM moneta_acte WHERE clos_le IS NULL ORDER BY maj_le DESC LIMIT 200`;
+    return { statut: 200, corps: { actes: lignes.map(a => { const v = vue(a, qui); delete v.choix; return v; }) } };
+  }
+  if (action === "acte_creer") {
+    const type = t(corps.type, 40);
+    if (!TYPES.has(type)) return { statut: 400, erreur: { code: "type", message: "Type d'acte inconnu." } };
+    const intitule = t(corps.dossier_intitule, 200);
+    if (!intitule) return { statut: 400, erreur: { code: "dossier", message: "Indiquez le dossier." } };
+    let membres = (Array.isArray(corps.membres) ? corps.membres : []).slice(0, 6)
+      .map(m => ({ prenom: t(m.prenom, 60), nom: t(m.nom, 80), adresse: t(m.adresse, 160), role: m.role === "notaire" ? "notaire" : "collaborateur" }))
+      .filter(m => m.nom || m.prenom);
+    // celui qui ouvre l'acte en est membre d'office
+    if (qui.personne && !membres.some(m => cleNom(m.prenom, m.nom) === cleNom(qui.personne.prenom, qui.personne.nom)))
+      membres.push({ prenom: t(qui.personne.prenom, 60), nom: t(qui.personne.nom, 80), adresse: "", role: "collaborateur" });
+    const [a] = await sql`INSERT INTO moneta_acte (type, suivi_id, dossier_numero, dossier_intitule, membres, cree_par, choix)
+      VALUES (${type}, ${Number(corps.suivi_id) || null}, ${t(corps.dossier_numero, 40) || null}, ${intitule}, ${JSON.stringify(membres)}::jsonb, ${par},
+        ${JSON.stringify(corps.choix && typeof corps.choix === "object" ? corps.choix : {})}::jsonb) RETURNING *`;
+    return { statut: 200, corps: { acte: vue(a, qui) } };
+  }
+  const a = await charger(corps.id);
+  if (!a) return { statut: 404, erreur: { code: "absent", message: "Acte introuvable." } };
+  if (!estMembre(a, qui)) return nonMembre();
+
+  if (action === "acte_lire") return { statut: 200, corps: { acte: vue(a, qui) } };
+  if (action === "acte_choix") {
+    const choix = corps.choix && typeof corps.choix === "object" ? corps.choix : {};
+    const json = JSON.stringify(choix);
+    if (json.length > 200000) return { statut: 413, erreur: { code: "taille", message: "Choix trop volumineux." } };
+    await sql`UPDATE moneta_acte SET choix = ${json}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { ok: true } };
+  }
+  if (action === "acte_version") {
+    const versions = Array.isArray(a.versions) ? a.versions : [];
+    const v = { numero: versions.length + 1, le: new Date().toISOString(), par, destinataires: t(corps.destinataires, 500), note: t(corps.note, 300) };
+    const premier = !a.premier_envoi_le && corps.envoye !== false;
+    await sql`UPDATE moneta_acte SET versions = ${JSON.stringify(versions.concat([v]))}::jsonb, maj_le = now(),
+      premier_envoi_le = CASE WHEN ${premier} THEN now() ELSE premier_envoi_le END WHERE id = ${a.id}`;
+    return { statut: 200, corps: { version: v, acte: vue(await charger(a.id), qui) } };
+  }
+  if (action === "acte_clore") {
+    await sql`UPDATE moneta_acte SET clos_le = now(), maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { ok: true } };
+  }
+  return { statut: 400, erreur: { code: "action", message: "Action inconnue." } };
+}
