@@ -68,6 +68,8 @@ export const REGLES_DEPART = [
     texte: "Pas de clause d'accroissement (tontine), jugée très dangereuse : préférer les testaments et une répartition selon l'apport de chacun. S'ils ne sont pas mariés, leur recommander des testaments et un PACS." },
   { cle: "pret_avant_2016", ordre: 60, titre: "Prêt du vendeur antérieur au 1er juillet 2016",
     texte: "La demande de décompte de remboursement anticipé est mise en attente de la validation du collaborateur. Alerte : « Attention : prêt antérieur au 1er juillet 2016. Le décompte de remboursement anticipé peut être facturé selon le contrat. Merci de vérifier auprès du conseiller bancaire avant d'en faire la demande. »" },
+  { cle: "taille_dossier", ordre: 80, titre: "Taille du dossier pour le logiciel métier", seuils: { limite: 100, alerte: 80 },
+    texte: "Le logiciel métier accepte {limite} Mo au plus (vérifié le 20/12/2026). Au-delà de {alerte} Mo pour l'acte et ses annexes, MONETA invite à compresser les pièces avant de les verser ; pas de compression d'office." },
   { cle: "transmission_projet", ordre: 70, titre: "Transmission du projet",
     texte: "On ne freine jamais la transmission d'un projet : les parties doivent le lire et l'approuver le plus en amont possible. Les manques sont signalés, sans bloquer l'envoi. Seules la signature et la notification de la promesse attendent une documentation de copropriété complète." },
 ];
