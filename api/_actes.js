@@ -15,6 +15,7 @@ import { analyserNegocie, etatNegocie, delais } from "./_negocie.js";
 let _table = false, _sql = null;
 export function _injecter(f) { _sql = f; _table = false; }   // pour les essais hors ligne
 let _analyse = null; export function _injecterAnalyse(f) { _analyse = f; }   // essais : Claude simulé
+let _suiviNegocie = null; export function _injecterSuiviNegocie(f) { _suiviNegocie = f; }   // essais : SUIVI simulé
 function base() {
   if (_sql) return _sql;
   if (!process.env.DATABASE_URL) { const e = new Error("Base absente : la variable DATABASE_URL n'est pas posée sur le projet moneta."); e.statut = 503; throw e; }
@@ -80,6 +81,17 @@ async function envoyerASuivi(corps) {
 }
 const dateIso = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) ? v : null;
 
+// 3.32 — instructions sur le négocié notées dans SUIVI pour un dossier (lecture seule, clé MONETA_CLE)
+async function negocieSuivi(dossierId) {
+  const url = String(process.env.SUIVI_URL || "https://suivi-pi-orcin.vercel.app").replace(/\/+$/, "") + "/api/suivi?action=negocie_moneta&dossier=" + encodeURIComponent(dossierId);
+  if (!process.env.MONETA_CLE) return { erreur: "lien avec SUIVI non configuré (MONETA_CLE)", notes: [] };
+  try {
+    const r = await fetch(url, { headers: { "x-moneta-cle": process.env.MONETA_CLE }, signal: AbortSignal.timeout(5000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return { erreur: j?.erreur || "SUIVI refuse la lecture", notes: [] };
+    return { notes: (Array.isArray(j.notes) ? j.notes : []).map(n => ({ id: Number(n.id), texte: t(n.texte, 2000), date_evt: t(n.date_evt, 10) })).filter(n => n.id && n.texte) };
+  } catch { return { erreur: "SUIVI injoignable", notes: [] }; }
+}
 // Dossiers de SUIVI (lecture seule), par la clé partagée MONETA_CLE posée sur les deux projets
 async function dossiersSuivi() {
   const url = String(process.env.SUIVI_URL || "https://suivi-pi-orcin.vercel.app").replace(/\/+$/, "") + "/api/suivi?action=dossiers_moneta";
@@ -167,12 +179,26 @@ export async function actes(action, corps, qui) {
     const v = vue(a, qui); if (v.decide) v.demandes = a.demandes || [];
     v.corrections = await sql`SELECT id, rubrique, texte, circonstances, par, le, statut FROM moneta_correction WHERE acte_id = ${a.id} ORDER BY le`;
     v.negocie = etatNegocie(a.negocie);
+    if (a.suivi_id) {   // 3.32 — instructions sur le négocié données dans SUIVI et pas encore analysées
+      const r = await (_suiviNegocie || negocieSuivi)(a.suivi_id), lues = new Set((a.negocie?.suivi_lues || []).map(Number));
+      v.negocie.suivi = r.erreur ? { erreur: r.erreur, nouvelles: [] } : { nouvelles: r.notes.filter(n => !lues.has(Number(n.id))) };
+    }
     return { statut: 200, corps: { acte: v } };
   }
   /* 3.30 — BLOC NÉGOCIÉ (arbitrages de JFD du 18/12) : dictée libre du notaire, relevé par Claude des valeurs des champs et
      des choix entre rédactions, questions sur ce qui manque ; réponses enregistrées comme instructions orales. */
-  if (action === "acte_negocie") {
-    const texte = String(corps.texte ?? "").trim().slice(0, 20000);
+  if (action === "acte_negocie" || action === "acte_negocie_suivi") {
+    // 3.32 — instructions données dans SUIVI : lues par MONETA, seules les nouvelles sont analysées, puis marquées lues
+    let texte = String(corps.texte ?? "").trim().slice(0, 20000), source = "oral_moneta", lues = [];
+    if (action === "acte_negocie_suivi") {
+      if (!a.suivi_id) return { statut: 400, erreur: { code: "suivi", message: "Cet acte n'est pas rattaché à un dossier de SUIVI." } };
+      const r = await (_suiviNegocie || negocieSuivi)(a.suivi_id);
+      if (r.erreur) return { statut: 502, erreur: { code: "suivi", message: r.erreur } };
+      const dejaLues = new Set((a.negocie?.suivi_lues || []).map(Number));
+      const nouv = r.notes.filter(n => !dejaLues.has(Number(n.id)));
+      if (!nouv.length) return { statut: 400, erreur: { code: "vide", message: "Aucune nouvelle instruction dans SUIVI." } };
+      texte = nouv.map(n => `(${n.date_evt}) ${n.texte}`).join("\n").slice(0, 20000); source = "oral_suivi"; lues = nouv.map(n => Number(n.id));
+    }
     if (texte.length < 15) return { statut: 400, erreur: { code: "texte", message: "Dictée trop courte : dites ce qui a été négocié (prix, durée, conditions…)." } };
     const champs = [...new Set((Array.isArray(corps.champs) ? corps.champs : []).map(c => t(c, 82)).filter(c => /^\[[^\]\n]{1,80}\]$/.test(c)))].slice(0, 300);
     const rubriques = (Array.isArray(corps.rubriques) ? corps.rubriques : []).slice(0, 120).map(r => ({ id: t(r.id, 40), titre: t(r.titre, 160),
@@ -183,11 +209,13 @@ export async function actes(action, corps, qui) {
     catch (e) { return { statut: e.code === "cle" ? 503 : 502, erreur: { code: e.code || "negocie", message: "Analyse du négocié en échec : " + (e.message || e) } }; }
     const extraits = {}; an.valeurs.forEach(v => extraits[v.champ] = v.extrait); an.choix.forEach(c => extraits[c.rubrique] = c.extrait);
     const neg = a.negocie && typeof a.negocie === "object" ? a.negocie : {};
-    const entree = { source: corps.source === "oral_suivi" ? "oral_suivi" : "oral_moneta", le: new Date().toISOString(), par, texte,
+    const entree = { source, le: new Date().toISOString(), par, texte,
       valeurs: an.valeurs.map(({ champ, valeur }) => ({ champ, valeur })), choix: an.choix.map(({ rubrique, clause }) => ({ rubrique, clause })), questions: an.questions, extraits, cout: an.cout || 0 };
-    const suite = { ...neg, entrees: (Array.isArray(neg.entrees) ? neg.entrees : []).concat([entree]).slice(-60) };
+    const suite = { ...neg, entrees: (Array.isArray(neg.entrees) ? neg.entrees : []).concat([entree]).slice(-60),
+      suivi_lues: [...new Set((Array.isArray(neg.suivi_lues) ? neg.suivi_lues : []).concat(lues))].slice(-500) };
     await sql`UPDATE moneta_acte SET negocie = ${JSON.stringify(suite)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
-    return { statut: 200, corps: { negocie: etatNegocie(suite), analyse: { valeurs: an.valeurs.length, choix: an.choix.length, questions: an.questions.length, cout: an.cout || 0 } } };
+    const etat = etatNegocie(suite); if (a.suivi_id) etat.suivi = { nouvelles: [] };
+    return { statut: 200, corps: { negocie: etat, analyse: { valeurs: an.valeurs.length, choix: an.choix.length, questions: an.questions.length, cout: an.cout || 0 } } };
   }
   /* 3.31 — QUESTION SUR UNE CONTRADICTION (arbitrages de JFD du 18/12) : le collaborateur tranche lui-même, ou l'envoie au
      notaire du dossier ; une question envoyée ne se tranche plus que par le notaire (ou l'administrateur général). */
