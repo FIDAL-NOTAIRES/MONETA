@@ -26,6 +26,7 @@ async function table(sql) {
     choix jsonb NOT NULL DEFAULT '{}'::jsonb, versions jsonb NOT NULL DEFAULT '[]'::jsonb,
     premier_envoi_le timestamptz, clos_le timestamptz, maj_le timestamptz NOT NULL DEFAULT now())`;
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS demandes jsonb NOT NULL DEFAULT '[]'::jsonb`;   // lot 2 (20/12/2026)
+  await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS signature jsonb`;   // lot 3 (20/12/2026)
   _table = true;
 }
 const TYPES = new Set(["promesse-unilaterale", "promesse-synallagmatique", "vente", "donation-immeuble", "donation-parts", "statuts-sci"]);
@@ -49,11 +50,25 @@ function vue(a, qui) {
   const ouvert = new Date(a.ouvert_le).getTime(), envoi = a.premier_envoi_le ? new Date(a.premier_envoi_le).getTime() : null;
   return { id: a.id, type: a.type, suivi_id: a.suivi_id, dossier_numero: a.dossier_numero, dossier_intitule: a.dossier_intitule,
     membres: a.membres, cree_par: a.cree_par, ouvert_le: a.ouvert_le, premier_envoi_le: a.premier_envoi_le, clos_le: a.clos_le,
-    versions: a.versions, choix: a.choix, membre: estMembre(a, qui), decide: estNotaire(a, qui),
+    versions: a.versions, choix: a.choix, signature: a.signature || null, membre: estMembre(a, qui), decide: estNotaire(a, qui),
     demandes_attente: (a.demandes || []).filter(d => d.statut === "attente").length,
     ma_demande: (() => { const k = cleNom(qui.personne?.prenom, qui.personne?.nom); const d = (a.demandes || []).filter(x => cleNom(x.prenom, x.nom) === k).pop(); return d ? { statut: d.statut, le: d.le } : null; })(),
     chrono_minutes: Math.round(((envoi || Date.now()) - ouvert) / 60000), chrono_arrete: !!envoi };
 }
+
+// Lot 3 (20/12/2026, arbitrage de JFD du 18/12) : à la SIGNATURE DE LA PROMESSE, les dates partent dans SUIVI comme
+// échéances du dossier (prêt, levée d'option ou des conditions, date butoir de réitération), sans ressaisie.
+async function envoyerASuivi(corps) {
+  const url = String(process.env.SUIVI_URL || "https://suivi-pi-orcin.vercel.app").replace(/\/+$/, "") + "/api/suivi?action=echeances_moneta";
+  if (!process.env.MONETA_CLE) return { non_configure: true };
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-moneta-cle": process.env.MONETA_CLE }, body: JSON.stringify(corps), signal: AbortSignal.timeout(8000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.erreur) return { refuse: true, message: j.erreur || "SUIVI refuse l'envoi." };
+    return j;
+  } catch { return { injoignable: true }; }
+}
+const dateIso = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) ? v : null;
 
 // Dossiers de SUIVI (lecture seule), par la clé partagée MONETA_CLE posée sur les deux projets
 async function dossiersSuivi() {
@@ -137,6 +152,18 @@ export async function actes(action, corps, qui) {
     await sql`UPDATE moneta_acte SET versions = ${JSON.stringify(versions.concat([v]))}::jsonb, maj_le = now(),
       premier_envoi_le = CASE WHEN ${premier} THEN now() ELSE premier_envoi_le END WHERE id = ${a.id}`;
     return { statut: 200, corps: { version: v, acte: vue(await charger(a.id), qui) } };
+  }
+  if (action === "acte_signee") {   // lot 3
+    const signee_le = dateIso(corps.signee_le);
+    if (!signee_le) return { statut: 400, erreur: { code: "date", message: "Indiquez la date de signature de la promesse." } };
+    const echeances = (Array.isArray(corps.echeances) ? corps.echeances : []).slice(0, 8)
+      .map(x => ({ libelle: t(x.libelle, 200), date: dateIso(x.date) })).filter(x => x.libelle && x.date);
+    const sig = { signee_le, echeances, declaree_le: new Date().toISOString(), par };
+    let suivi = { sans_dossier: true };
+    if (a.suivi_id) suivi = await envoyerASuivi({ dossier_id: a.suivi_id, signee_le, echeances, par });
+    sig.suivi = suivi.inscrites ? { inscrites: suivi.inscrites.length, doublons: (suivi.doublons || []).length, le: new Date().toISOString() } : { echec: true };
+    await sql`UPDATE moneta_acte SET signature = ${JSON.stringify(sig)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { suivi, acte: vue(await charger(a.id), qui) } };
   }
   if (action === "acte_clore") {
     await sql`UPDATE moneta_acte SET clos_le = now(), maj_le = now() WHERE id = ${a.id}`;
