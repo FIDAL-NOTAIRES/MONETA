@@ -10,7 +10,7 @@
 // La personne est reconnue par sa connexion CARNET (prénom et nom) ; les membres du dossier sont rapprochés par
 // prénom et nom. Le fichier commence par un tiret bas : Vercel n'en fait pas une adresse publique.
 import { neon } from "@neondatabase/serverless";
-import { analyserNegocie, etatNegocie } from "./_negocie.js";
+import { analyserNegocie, etatNegocie, delais } from "./_negocie.js";
 
 let _table = false, _sql = null;
 export function _injecter(f) { _sql = f; _table = false; }   // pour les essais hors ligne
@@ -60,6 +60,8 @@ function vue(a, qui) {
     membres: a.membres, cree_par: a.cree_par, ouvert_le: a.ouvert_le, premier_envoi_le: a.premier_envoi_le, clos_le: a.clos_le,
     versions: a.versions, choix: a.choix, signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
     demandes_attente: (a.demandes || []).filter(d => d.statut === "attente").length,
+    au_notaire: (() => { const q = (a.negocie?.questions_notaire || []).filter(x => x.statut === "attente").map(x => delais(x.envoyee_le));
+      return { attente: q.length, relancees: q.filter(x => x.relance).length, a_voir: q.filter(x => x.prevenir_collaborateur).length }; })(),
     ma_demande: (() => { const k = cleNom(qui.personne?.prenom, qui.personne?.nom); const d = (a.demandes || []).filter(x => cleNom(x.prenom, x.nom) === k).pop(); return d ? { statut: d.statut, le: d.le } : null; })(),
     chrono_minutes: Math.round(((envoi || Date.now()) - ouvert) / 60000), chrono_arrete: !!envoi };
 }
@@ -135,6 +137,18 @@ export async function actes(action, corps, qui) {
         ${JSON.stringify(corps.choix && typeof corps.choix === "object" ? corps.choix : {})}::jsonb) RETURNING *`;
     return { statut: 200, corps: { acte: vue(a, qui) } };
   }
+  /* 3.31 — ÉCRAN « À TRANCHER » du notaire : questions du négocié qui lui ont été envoyées, dans tous ses actes en cours */
+  if (action === "acte_a_trancher") {
+    const lignes = await sql`SELECT * FROM moneta_acte WHERE clos_le IS NULL AND negocie ? 'questions_notaire' ORDER BY maj_le DESC LIMIT 300`;
+    const questions = [];
+    for (const x of lignes) {
+      if (!estNotaire(x, qui)) continue;
+      const etat = etatNegocie(x.negocie);
+      etat.contradictions.filter(c => c.au_notaire).forEach(c => questions.push({ acte_id: x.id, type: x.type,
+        dossier: (x.dossier_numero ? x.dossier_numero + " — " : "") + x.dossier_intitule, cle: c.cle, nature: c.nature, versions: c.versions, au_notaire: c.au_notaire }));
+    }
+    return { statut: 200, corps: { questions } };
+  }
   const a = await charger(corps.id);
   if (!a) return { statut: 404, erreur: { code: "absent", message: "Acte introuvable." } };
   if (action === "acte_demander") {   // lot 2 — ouvert à toute personne qui a MONETA dans CARNET
@@ -174,6 +188,31 @@ export async function actes(action, corps, qui) {
     const suite = { ...neg, entrees: (Array.isArray(neg.entrees) ? neg.entrees : []).concat([entree]).slice(-60) };
     await sql`UPDATE moneta_acte SET negocie = ${JSON.stringify(suite)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
     return { statut: 200, corps: { negocie: etatNegocie(suite), analyse: { valeurs: an.valeurs.length, choix: an.choix.length, questions: an.questions.length, cout: an.cout || 0 } } };
+  }
+  /* 3.31 — QUESTION SUR UNE CONTRADICTION (arbitrages de JFD du 18/12) : le collaborateur tranche lui-même, ou l'envoie au
+     notaire du dossier ; une question envoyée ne se tranche plus que par le notaire (ou l'administrateur général). */
+  if (action === "acte_negocie_au_notaire" || action === "acte_negocie_trancher") {
+    const neg = a.negocie && typeof a.negocie === "object" ? a.negocie : {}, etat = etatNegocie(neg), cle = t(corps.cle, 120);
+    const c = etat.contradictions.find(x => x.cle === cle);
+    if (!c) return { statut: 400, erreur: { code: "question", message: "Ce point n'est plus en désaccord : rien à trancher." } };
+    const qn = Array.isArray(neg.questions_notaire) ? neg.questions_notaire : [];
+    if (action === "acte_negocie_au_notaire") {
+      if (c.au_notaire) return { statut: 400, erreur: { code: "deja", message: "Cette question est déjà chez le notaire." } };
+      if (!(a.membres || []).some(m => m.role === "notaire")) return { statut: 400, erreur: { code: "notaire", message: "Aucun notaire n'est indiqué pour ce dossier." } };
+      const q = { id: (qn.reduce((m, x) => Math.max(m, x.id || 0), 0) + 1), cle, envoyee_le: new Date().toISOString(), envoyee_par: par, note: t(corps.note, 500), statut: "attente" };
+      const suite = { ...neg, questions_notaire: qn.concat([q]).slice(-100) };
+      await sql`UPDATE moneta_acte SET negocie = ${JSON.stringify(suite)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+      return { statut: 200, corps: { negocie: etatNegocie(suite) } };
+    }
+    if (c.au_notaire && !estNotaire(a, qui)) return { statut: 403, erreur: { code: "notaire", message: "Cette question a été envoyée au notaire : lui seul la tranche." } };
+    const valeur = t(corps.valeur, 500);
+    if (!valeur) return { statut: 400, erreur: { code: "valeur", message: "Choisissez une réponse." } };
+    const le = new Date().toISOString();
+    const entree = { source: "tranche", le, par, ...(c.nature === "rubrique" ? { valeurs: [], choix: [{ rubrique: cle, clause: valeur }] } : { valeurs: [{ champ: cle, valeur }], choix: [] }) };
+    const suite = { ...neg, entrees: (Array.isArray(neg.entrees) ? neg.entrees : []).concat([entree]).slice(-60),
+      questions_notaire: qn.map(x => x.cle === cle && x.statut === "attente" ? { ...x, statut: "tranchee", reponse: valeur, tranchee_le: le, tranchee_par: par } : x) };
+    await sql`UPDATE moneta_acte SET negocie = ${JSON.stringify(suite)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { negocie: etatNegocie(suite) } };
   }
   if (action === "acte_negocie_repondre") {   // réponses aux questions (source « réponse ») et questions écartées
     const neg = a.negocie && typeof a.negocie === "object" ? a.negocie : {};
