@@ -32,6 +32,7 @@ async function table(sql) {
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS signature jsonb`;   // lot 3 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS retours jsonb NOT NULL DEFAULT '[]'::jsonb`;   // lot 4 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS negocie jsonb NOT NULL DEFAULT '{}'::jsonb`;   // 3.30 (20/12/2026)
+  await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS annexes jsonb NOT NULL DEFAULT '[]'::jsonb`;   // 3.34 (20/12/2026)
   // lot 5 (20/12/2026) : corrections de clause proposées depuis un acte en cours, à trancher par un administrateur
   await sql`CREATE TABLE IF NOT EXISTS moneta_correction (id serial PRIMARY KEY, acte_id integer NOT NULL, type text NOT NULL,
     rubrique text NOT NULL, rubrique_titre text, clause_ref text, texte text NOT NULL, circonstances text NOT NULL, dossier text,
@@ -59,7 +60,7 @@ function vue(a, qui) {
   const ouvert = new Date(a.ouvert_le).getTime(), envoi = a.premier_envoi_le ? new Date(a.premier_envoi_le).getTime() : null;
   return { id: a.id, type: a.type, suivi_id: a.suivi_id, dossier_numero: a.dossier_numero, dossier_intitule: a.dossier_intitule,
     membres: a.membres, cree_par: a.cree_par, ouvert_le: a.ouvert_le, premier_envoi_le: a.premier_envoi_le, clos_le: a.clos_le,
-    versions: a.versions, choix: a.choix, signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
+    versions: a.versions, choix: a.choix, annexes: a.annexes || [], signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
     demandes_attente: (a.demandes || []).filter(d => d.statut === "attente").length,
     au_notaire: (() => { const q = (a.negocie?.questions_notaire || []).filter(x => x.statut === "attente").map(x => delais(x.envoyee_le));
       return { attente: q.length, relancees: q.filter(x => x.relance).length, a_voir: q.filter(x => x.prevenir_collaborateur).length }; })(),
@@ -349,6 +350,14 @@ export async function actes(action, corps, qui) {
     const retours = (Array.isArray(a.retours) ? a.retours : []).concat([r]).slice(-50);
     await sql`UPDATE moneta_acte SET retours = ${JSON.stringify(retours)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
     return { statut: 200, corps: { retour: r, acte: vue(await charger(a.id), qui) } };
+  }
+  /* 3.34 — ANNEXES (arbitrages de JFD du 18/12) : la liste numérotée est gardée avec l'acte (libellé, clause d'origine,
+     nom et taille de la pièce) ; les pièces elles-mêmes restent sur le poste et partent dans le dossier téléchargé. */
+  if (action === "acte_annexes") {
+    const l = (Array.isArray(corps.annexes) ? corps.annexes : []).slice(0, 200).map(x => ({ cle: t(x.cle, 80), libelle: t(x.libelle, 200), rubrique: t(x.rubrique, 40) || null,
+      manuelle: !!x.manuelle, fichier: x.fichier ? { nom: t(x.fichier.nom, 160), taille: Math.max(0, Math.min(2e9, Number(x.fichier.taille) || 0)) } : null })).filter(x => x.cle);
+    await sql`UPDATE moneta_acte SET annexes = ${JSON.stringify(l)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { annexes: l } };
   }
   if (action === "acte_clore") {
     await sql`UPDATE moneta_acte SET clos_le = now(), maj_le = now() WHERE id = ${a.id}`;
