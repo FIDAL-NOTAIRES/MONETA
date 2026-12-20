@@ -20,10 +20,12 @@ import { repondre, VERSION_ASSISTANT } from "./_assistant.js";
 import { nuager, VERSION_NUAGE } from "./_nuage.js";   // 3.19
 import { timingSafeEqual } from "node:crypto";
 import { verifierPersonne } from "./_acces.js";
+import { actes } from "./_actes.js";   // 3.25 (20/12/2026) — actes en cours (bloc C, socle)
 import { neon } from "@neondatabase/serverless";   // 2.8 (14/12/2026) — instantané du clausier pour FIDAL Test
 
 const ACTIONS = { decouper: "découpe", ranger: "rangement", lire: "lecture des pages scannées", neutraliser: "neutralisation", indication: "indication de variante", nuage: "nuage de mots", proposer: "propositions de l'IA", assistant: "assistant de classement", comparer: "comparaison", acces: "contrôle du code d'administrateur",
-  publier_test: "publication pour les testeurs", lire_test: "lecture de la version des testeurs" };
+  publier_test: "publication pour les testeurs", lire_test: "lecture de la version des testeurs",
+  acte_dossiers: "dossiers de SUIVI", acte_lister: "actes en cours", acte_creer: "ouverture d'un acte", acte_lire: "lecture d'un acte", acte_choix: "choix des clauses", acte_version: "version du projet", acte_clore: "clôture d'un acte" };
 /* 2.8 (14/12/2026, JFD « go ») — MONETA DANS FIDAL TEST : le clausier vit dans le Drive de l'administrateur (droit
    drive.file), qu'un testeur ne peut pas lire. L'administrateur PUBLIE donc un INSTANTANÉ (plan, étoiles et variantes,
    textes neutralisés seulement) dans la base Neon du projet (table moneta_test, une ligne par type d'acte) ;
@@ -65,7 +67,7 @@ const TAILLE_MAX = 3_000_000;   // caractères : un acte fait rarement plus de 3
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
-  if (req.method === "GET") return res.status(200).json({ moneta: { version: "2.8", garde: "CARNET", base_testeurs: process.env.DATABASE_URL ? "branchée" : "absente",
+  if (req.method === "GET") return res.status(200).json({ moneta: { version: "2.9", garde: "CARNET", base_testeurs: process.env.DATABASE_URL ? "branchée" : "absente", actes_en_cours: process.env.DATABASE_URL ? "branchés" : "base absente", lien_suivi: process.env.MONETA_CLE ? "clé posée" : "clé absente",
     moteurs: { decouper: { etat: "en service", version: VERSION_DECOUPE },
                ranger: { etat: "en service", version: VERSION_RANGEMENT },
                lire: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_LECTURE, ...tarif() },
@@ -87,6 +89,10 @@ export default async function handler(req, res) {
   const qui = await verifierPersonne(req, "moneta", action === "lire" ? 2 : 1);
   if (!qui.ok) { if (qui.expire) res.setHeader("X-Acces", "carnet"); return res.status(qui.code).json({ erreur: { code: "acces", message: qui.message } }); }
 
+  if (action.startsWith("acte_")) {   // 3.25 — actes en cours
+    try { const r = await actes(action, corps, qui); return r.erreur ? res.status(r.statut).json({ erreur: r.erreur }) : res.status(r.statut).json(r.corps); }
+    catch (e) { return res.status(e.statut || 500).json({ erreur: { code: "base", message: e.statut ? e.message : "Actes en cours indisponibles : " + e.message } }); }
+  }
   if (action === "acces") {
     if (!process.env.MONETA_CODE_ADMIN) return res.status(503).json({ erreur: { code: "code-absent", message: "Le code d'administrateur n'est pas encore posé sur le serveur (variable MONETA_CODE_ADMIN du projet Vercel)." } });
     if (codeValide(corps.code)) return res.status(200).json({ acces: { ok: true } });
