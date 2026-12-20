@@ -36,6 +36,8 @@ async function table(sql) {
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS negocie jsonb NOT NULL DEFAULT '{}'::jsonb`;   // 3.30 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS annexes jsonb NOT NULL DEFAULT '[]'::jsonb`;   // 3.34 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS coherence jsonb`;   // 3.35 (20/12/2026)
+  await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS releve jsonb`;   // 3.36 (20/12/2026) — date, auteur, version de la dernière relecture
+  await sql`CREATE TABLE IF NOT EXISTS moneta_releve (acte_id integer PRIMARY KEY, texte text NOT NULL, le timestamptz NOT NULL DEFAULT now())`;   // 3.36 — texte relu, à part (la liste des actes ne le charge pas)
   // lot 5 (20/12/2026) : corrections de clause proposées depuis un acte en cours, à trancher par un administrateur
   await sql`CREATE TABLE IF NOT EXISTS moneta_correction (id serial PRIMARY KEY, acte_id integer NOT NULL, type text NOT NULL,
     rubrique text NOT NULL, rubrique_titre text, clause_ref text, texte text NOT NULL, circonstances text NOT NULL, dossier text,
@@ -59,11 +61,26 @@ function estNotaire(acte, qui) {
   const k = cleNom(qui.personne?.prenom, qui.personne?.nom);
   return !!k && (acte.membres || []).some(m => m.role === "notaire" && cleNom(m.prenom, m.nom) === k);
 }
+/* 3.36 (20/12/2026, arbitrage de JFD du 18/12) — CE QUI A CHANGÉ DEPUIS LA RELECTURE. Le texte du projet est gardé au moment
+   de chaque version enregistrée (le collaborateur l'a relu avant envoi) ou quand il marque le projet « relu » ; la page le compare
+   au projet du moment, mot à mot, sur le poste. Seul le dernier repère est gardé. */
+const TAILLE_RELEVE = 1_000_000;   // signes
+function metaReleve(r) { return r && r.le ? { le: r.le, par: r.par || null, version: r.version ?? null, origine: r.origine, signes: r.signes || 0 } : null; }
+function nouveauReleve(texte, par, version, origine) {
+  const tx = String(texte ?? "");
+  if (!tx.trim()) return null;
+  if (tx.length > TAILLE_RELEVE) return { trop: true };
+  return { texte: tx, meta: { le: new Date().toISOString(), par, version, origine, signes: tx.length } };
+}
+async function garderReleve(sql, id, rel) {
+  await sql`INSERT INTO moneta_releve (acte_id, texte, le) VALUES (${id}, ${rel.texte}, now()) ON CONFLICT (acte_id) DO UPDATE SET texte = EXCLUDED.texte, le = now()`;
+  await sql`UPDATE moneta_acte SET releve = ${JSON.stringify(rel.meta)}::jsonb WHERE id = ${id}`;
+}
 function vue(a, qui) {
   const ouvert = new Date(a.ouvert_le).getTime(), envoi = a.premier_envoi_le ? new Date(a.premier_envoi_le).getTime() : null;
   return { id: a.id, type: a.type, suivi_id: a.suivi_id, dossier_numero: a.dossier_numero, dossier_intitule: a.dossier_intitule,
     membres: a.membres, cree_par: a.cree_par, ouvert_le: a.ouvert_le, premier_envoi_le: a.premier_envoi_le, clos_le: a.clos_le,
-    versions: a.versions, choix: a.choix, annexes: a.annexes || [], coherence: a.coherence || null, signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
+    versions: a.versions, choix: a.choix, annexes: a.annexes || [], coherence: a.coherence || null, relu: metaReleve(a.releve), signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
     demandes_attente: (a.demandes || []).filter(d => d.statut === "attente").length,
     au_notaire: (() => { const q = (a.negocie?.questions_notaire || []).filter(x => x.statut === "attente").map(x => delais(x.envoyee_le));
       return { attente: q.length, relancees: q.filter(x => x.relance).length, a_voir: q.filter(x => x.prevenir_collaborateur).length }; })(),
@@ -135,7 +152,7 @@ export async function actes(action, corps, qui) {
   }
   if (action === "acte_lister") {
     const lignes = await sql`SELECT * FROM moneta_acte WHERE clos_le IS NULL ORDER BY maj_le DESC LIMIT 200`;
-    return { statut: 200, corps: { actes: lignes.map(a => { const v = vue(a, qui); delete v.choix; if (!v.membre) { delete v.versions; } return v; }) } };
+    return { statut: 200, corps: { actes: lignes.map(a => { const v = vue(a, qui); delete v.choix; if (!v.membre) { delete v.versions; delete v.relu; } return v; }) } };
   }
   if (action === "acte_creer") {
     const type = t(corps.type, 40);
@@ -321,9 +338,22 @@ export async function actes(action, corps, qui) {
     const versions = Array.isArray(a.versions) ? a.versions : [];
     const v = { numero: versions.length + 1, le: new Date().toISOString(), par, destinataires: t(corps.destinataires, 500), note: t(corps.note, 300) };
     const premier = !a.premier_envoi_le && corps.envoye !== false;
+    const rel = nouveauReleve(corps.texte, par, v.numero, "version");   // 3.36 — repère de relecture
     await sql`UPDATE moneta_acte SET versions = ${JSON.stringify(versions.concat([v]))}::jsonb, maj_le = now(),
       premier_envoi_le = CASE WHEN ${premier} THEN now() ELSE premier_envoi_le END WHERE id = ${a.id}`;
+    if (rel && !rel.trop) await garderReleve(sql, a.id, rel);
     return { statut: 200, corps: { version: v, acte: vue(await charger(a.id), qui) } };
+  }
+  if (action === "acte_relu") {   // 3.36 — « Marquer comme relu » : le projet du moment devient le repère
+    const rel = nouveauReleve(corps.texte, par, null, "relu");
+    if (!rel) return { statut: 400, erreur: { code: "texte", message: "Projet vide : rien à marquer comme relu." } };
+    if (rel.trop) return { statut: 413, erreur: { code: "taille", message: "Projet trop long pour être gardé comme repère de relecture." } };
+    await garderReleve(sql, a.id, rel); await sql`UPDATE moneta_acte SET maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { acte: vue(await charger(a.id), qui) } };
+  }
+  if (action === "acte_releve") {   // 3.36 — texte du dernier repère, pour la comparaison
+    const [r] = a.releve ? await sql`SELECT texte FROM moneta_releve WHERE acte_id = ${a.id}` : [];
+    return { statut: 200, corps: { releve: r ? { ...metaReleve(a.releve), texte: r.texte } : null } };
   }
   if (action === "acte_signee") {   // lot 3
     const signee_le = dateIso(corps.signee_le);
