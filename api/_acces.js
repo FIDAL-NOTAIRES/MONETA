@@ -62,7 +62,7 @@ export async function verifierPersonne(req, outil, niveauMin = 1) {
   const niveau = Number(v.acces[outil]) || 0;
   if (niveau < 1) return refus(403, "Votre compte n'a pas accès à cet outil : demandez l'ouverture à l'administrateur.");
   if (niveau < niveauMin) return refus(403, "Cette fonction demande la version payante : elle n'est pas ouverte pour votre compte.");
-  return { ok: true, niveau, personne: v.personne, admin: !!v.admin };   // 20/12/2026 : l'administrateur général voit tous les actes en cours
+  return { ok: true, niveau, personne: v.personne, admin: !!v.admin, numero: Number(m[1]) };   // 3.33 : numéro CARNET (comptes rendus COMMENTE)   // 20/12/2026 : l'administrateur général voit tous les actes en cours
 }
 
 // pour les essais hors ligne
