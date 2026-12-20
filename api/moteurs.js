@@ -21,11 +21,12 @@ import { nuager, VERSION_NUAGE } from "./_nuage.js";   // 3.19
 import { timingSafeEqual } from "node:crypto";
 import { verifierPersonne } from "./_acces.js";
 import { actes } from "./_actes.js";   // 3.25 (20/12/2026) — actes en cours (bloc C, socle)
+import { VERSION_NEGOCIE } from "./_negocie.js";   // 3.30 (20/12/2026) — bloc négocié
 import { neon } from "@neondatabase/serverless";   // 2.8 (14/12/2026) — instantané du clausier pour FIDAL Test
 
 const ACTIONS = { decouper: "découpe", ranger: "rangement", lire: "lecture des pages scannées", neutraliser: "neutralisation", indication: "indication de variante", nuage: "nuage de mots", proposer: "propositions de l'IA", assistant: "assistant de classement", comparer: "comparaison", acces: "contrôle du code d'administrateur",
   publier_test: "publication pour les testeurs", lire_test: "lecture de la version des testeurs",
-  acte_dossiers: "dossiers de SUIVI", acte_lister: "actes en cours", acte_creer: "ouverture d'un acte", acte_lire: "lecture d'un acte", acte_choix: "choix des clauses", acte_version: "version du projet", acte_clore: "clôture d'un acte", acte_demander: "demande d'accès à un acte", acte_decider: "réponse à une demande d'accès", acte_signee: "signature de la promesse", acte_retour: "retour du confrère", acte_corriger: "correction d'une clause", acte_corrections_lister: "corrections proposées", acte_correction_trancher: "décision sur une correction" };
+  acte_dossiers: "dossiers de SUIVI", acte_lister: "actes en cours", acte_creer: "ouverture d'un acte", acte_lire: "lecture d'un acte", acte_choix: "choix des clauses", acte_version: "version du projet", acte_clore: "clôture d'un acte", acte_demander: "demande d'accès à un acte", acte_decider: "réponse à une demande d'accès", acte_signee: "signature de la promesse", acte_retour: "retour du confrère", acte_corriger: "correction d'une clause", acte_corrections_lister: "corrections proposées", acte_correction_trancher: "décision sur une correction", acte_negocie: "analyse du négocié", acte_negocie_repondre: "réponses sur le négocié" };
 /* 2.8 (14/12/2026, JFD « go ») — MONETA DANS FIDAL TEST : le clausier vit dans le Drive de l'administrateur (droit
    drive.file), qu'un testeur ne peut pas lire. L'administrateur PUBLIE donc un INSTANTANÉ (plan, étoiles et variantes,
    textes neutralisés seulement) dans la base Neon du projet (table moneta_test, une ligne par type d'acte) ;
@@ -67,7 +68,7 @@ const TAILLE_MAX = 3_000_000;   // caractères : un acte fait rarement plus de 3
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
-  if (req.method === "GET") return res.status(200).json({ moneta: { version: "2.13", garde: "CARNET", base_testeurs: process.env.DATABASE_URL ? "branchée" : "absente", actes_en_cours: process.env.DATABASE_URL ? "branchés" : "base absente", lien_suivi: process.env.MONETA_CLE ? "clé posée" : "clé absente",
+  if (req.method === "GET") return res.status(200).json({ moneta: { version: "2.14", garde: "CARNET", base_testeurs: process.env.DATABASE_URL ? "branchée" : "absente", actes_en_cours: process.env.DATABASE_URL ? "branchés" : "base absente", lien_suivi: process.env.MONETA_CLE ? "clé posée" : "clé absente",
     moteurs: { decouper: { etat: "en service", version: VERSION_DECOUPE },
                ranger: { etat: "en service", version: VERSION_RANGEMENT },
                lire: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_LECTURE, ...tarif() },
@@ -76,6 +77,7 @@ export default async function handler(req, res) {
                proposer: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_PROPOSITION },
                nuage: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_NUAGE },
                assistant: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_ASSISTANT },
+               negocie: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_NEGOCIE },
                comparer: { etat: "dans le navigateur", version: "mot à mot 1.0 + sens 1.0" },
                acces: { etat: process.env.MONETA_CODE_ADMIN ? "en service" : "code absent" } } } });
   if (req.method !== "POST") return res.status(405).json({ erreur: { code: "methode", message: "GET ou POST seulement." } });
