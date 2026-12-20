@@ -12,6 +12,7 @@
 import { neon } from "@neondatabase/serverless";
 import { analyserNegocie, etatNegocie, delais } from "./_negocie.js";
 import { relireCoherence } from "./_coherence.js";
+import { etatPreemption, TYPES_PREEMPTION } from "./_preemption.js";
 
 let _table = false, _sql = null;
 export function _injecter(f) { _sql = f; _table = false; }   // pour les essais hors ligne
@@ -36,6 +37,7 @@ async function table(sql) {
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS negocie jsonb NOT NULL DEFAULT '{}'::jsonb`;   // 3.30 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS annexes jsonb NOT NULL DEFAULT '[]'::jsonb`;   // 3.34 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS coherence jsonb`;   // 3.35 (20/12/2026)
+  await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS preemption jsonb`;   // 3.40 (20/12/2026) — délais de préemption
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS releve jsonb`;   // 3.36 (20/12/2026) — date, auteur, version de la dernière relecture
   await sql`CREATE TABLE IF NOT EXISTS moneta_releve (acte_id integer PRIMARY KEY, texte text NOT NULL, le timestamptz NOT NULL DEFAULT now())`;   // 3.36 — texte relu, à part (la liste des actes ne le charge pas)
   // lot 5 (20/12/2026) : corrections de clause proposées depuis un acte en cours, à trancher par un administrateur
@@ -110,7 +112,7 @@ function vue(a, qui) {
   const ouvert = new Date(a.ouvert_le).getTime(), envoi = a.premier_envoi_le ? new Date(a.premier_envoi_le).getTime() : null;
   return { id: a.id, type: a.type, suivi_id: a.suivi_id, dossier_numero: a.dossier_numero, dossier_intitule: a.dossier_intitule,
     membres: a.membres, cree_par: a.cree_par, ouvert_le: a.ouvert_le, premier_envoi_le: a.premier_envoi_le, clos_le: a.clos_le,
-    versions: a.versions, choix: a.choix, annexes: a.annexes || [], coherence: a.coherence || null, relu: metaReleve(a.releve), signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
+    versions: a.versions, choix: a.choix, annexes: a.annexes || [], coherence: a.coherence || null, relu: metaReleve(a.releve), preemption: etatPreemption(a.preemption), signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
     demandes_attente: (a.demandes || []).filter(d => d.statut === "attente").length,
     au_notaire: (() => { const q = (a.negocie?.questions_notaire || []).filter(x => x.statut === "attente").map(x => delais(x.envoyee_le));
       return { attente: q.length, relancees: q.filter(x => x.relance).length, a_voir: q.filter(x => x.prevenir_collaborateur).length }; })(),
@@ -399,6 +401,14 @@ export async function actes(action, corps, qui) {
       premier_envoi_le = CASE WHEN ${premier} THEN now() ELSE premier_envoi_le END WHERE id = ${a.id}`;
     if (rel && !rel.trop) await garderReleve(sql, a.id, rel);
     return { statut: 200, corps: { version: v, acte: vue(await charger(a.id), qui) } };
+  }
+  if (action === "acte_preemption") {   // 3.40 — déclarations de préemption et date de vente prévue
+    const dateOk = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : null);
+    const lignes = (Array.isArray(corps.lignes) ? corps.lignes : []).slice(0, 10).map(x => ({ type: TYPES_PREEMPTION[x.type] ? x.type : "autre",
+      libelle: t(x.libelle, 120), recue_le: dateOk(x.recue_le), suspendu_le: dateOk(x.suspendu_le), repris_le: dateOk(x.repris_le) }));
+    const p = { lignes, vente_prevue: dateOk(corps.vente_prevue), maj_le: new Date().toISOString(), par };
+    await sql`UPDATE moneta_acte SET preemption = ${JSON.stringify(p)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { preemption: etatPreemption(p) } };
   }
   if (action === "acte_relu") {   // 3.36 — « Marquer comme relu » : le projet du moment devient le repère
     const rel = nouveauReleve(corps.texte, par, null, "relu");
