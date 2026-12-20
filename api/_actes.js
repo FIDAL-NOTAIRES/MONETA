@@ -27,6 +27,7 @@ async function table(sql) {
     premier_envoi_le timestamptz, clos_le timestamptz, maj_le timestamptz NOT NULL DEFAULT now())`;
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS demandes jsonb NOT NULL DEFAULT '[]'::jsonb`;   // lot 2 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS signature jsonb`;   // lot 3 (20/12/2026)
+  await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS retours jsonb NOT NULL DEFAULT '[]'::jsonb`;   // lot 4 (20/12/2026)
   _table = true;
 }
 const TYPES = new Set(["promesse-unilaterale", "promesse-synallagmatique", "vente", "donation-immeuble", "donation-parts", "statuts-sci"]);
@@ -50,7 +51,7 @@ function vue(a, qui) {
   const ouvert = new Date(a.ouvert_le).getTime(), envoi = a.premier_envoi_le ? new Date(a.premier_envoi_le).getTime() : null;
   return { id: a.id, type: a.type, suivi_id: a.suivi_id, dossier_numero: a.dossier_numero, dossier_intitule: a.dossier_intitule,
     membres: a.membres, cree_par: a.cree_par, ouvert_le: a.ouvert_le, premier_envoi_le: a.premier_envoi_le, clos_le: a.clos_le,
-    versions: a.versions, choix: a.choix, signature: a.signature || null, membre: estMembre(a, qui), decide: estNotaire(a, qui),
+    versions: a.versions, choix: a.choix, signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
     demandes_attente: (a.demandes || []).filter(d => d.statut === "attente").length,
     ma_demande: (() => { const k = cleNom(qui.personne?.prenom, qui.personne?.nom); const d = (a.demandes || []).filter(x => cleNom(x.prenom, x.nom) === k).pop(); return d ? { statut: d.statut, le: d.le } : null; })(),
     chrono_minutes: Math.round(((envoi || Date.now()) - ouvert) / 60000), chrono_arrete: !!envoi };
@@ -164,6 +165,23 @@ export async function actes(action, corps, qui) {
     sig.suivi = suivi.inscrites ? { inscrites: suivi.inscrites.length, doublons: (suivi.doublons || []).length, le: new Date().toISOString() } : { echec: true };
     await sql`UPDATE moneta_acte SET signature = ${JSON.stringify(sig)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
     return { statut: 200, corps: { suivi, acte: vue(await charger(a.id), qui) } };
+  }
+  if (action === "acte_retour") {   // lot 4 — projet renvoyé par le confrère : version lue dans le Word, marques de révision
+    const versions = Array.isArray(a.versions) ? a.versions : [], derniere = versions.length ? versions[versions.length - 1] : null;
+    const lue = Number.isInteger(corps.version_lue) ? corps.version_lue : null, acteLu = Number(corps.acte_lu) || null;
+    const m = corps.modifs || {}, n = k => Math.max(0, Math.min(100000, Number(m[k]) || 0));
+    const modifs = { ajouts: n("ajouts"), suppressions: n("suppressions"), deplacements: n("deplacements"), commentaires: n("commentaires") };
+    let constat;
+    if (acteLu && acteLu !== a.id) constat = "autre_acte";
+    else if (corps.brouillon) constat = "brouillon";
+    else if (lue === null) constat = "non_reconnue";
+    else if (derniere && lue < derniere.numero) constat = "ancienne";
+    else constat = "a_jour";
+    const r = { le: new Date().toISOString(), par, fichier: t(corps.fichier, 160), version_lue: lue, derniere: derniere ? derniere.numero : null,
+      derniere_le: derniere ? derniere.le : null, constat, modifs };
+    const retours = (Array.isArray(a.retours) ? a.retours : []).concat([r]).slice(-50);
+    await sql`UPDATE moneta_acte SET retours = ${JSON.stringify(retours)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { retour: r, acte: vue(await charger(a.id), qui) } };
   }
   if (action === "acte_clore") {
     await sql`UPDATE moneta_acte SET clos_le = now(), maj_le = now() WHERE id = ${a.id}`;
