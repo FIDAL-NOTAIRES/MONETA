@@ -28,6 +28,10 @@ async function table(sql) {
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS demandes jsonb NOT NULL DEFAULT '[]'::jsonb`;   // lot 2 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS signature jsonb`;   // lot 3 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS retours jsonb NOT NULL DEFAULT '[]'::jsonb`;   // lot 4 (20/12/2026)
+  // lot 5 (20/12/2026) : corrections de clause proposées depuis un acte en cours, à trancher par un administrateur
+  await sql`CREATE TABLE IF NOT EXISTS moneta_correction (id serial PRIMARY KEY, acte_id integer NOT NULL, type text NOT NULL,
+    rubrique text NOT NULL, rubrique_titre text, clause_ref text, texte text NOT NULL, circonstances text NOT NULL, dossier text,
+    par text, le timestamptz NOT NULL DEFAULT now(), statut text NOT NULL DEFAULT 'attente', tranchee_le timestamptz, tranchee_par text, clause_creee text)`;
   _table = true;
 }
 const TYPES = new Set(["promesse-unilaterale", "promesse-synallagmatique", "vente", "donation-immeuble", "donation-parts", "statuts-sci"]);
@@ -91,6 +95,23 @@ export async function actes(action, corps, qui) {
 
   if (action === "acte_dossiers") return { statut: 200, corps: await dossiersSuivi() };
 
+  // Lot 5 (arbitrages de JFD du 18/12) : la correction d'une clause par un collaborateur dans un acte monté remonte comme
+  // PROPOSITION pour le clausier, avec les CIRCONSTANCES du dossier ; un administrateur l'adopte comme VARIANTE (jamais à la
+  // place de l'étoile) ou l'écarte. Liste et décision réservées aux administrateurs (administrateur général pour l'instant).
+  if (action === "acte_corrections_lister") {
+    if (!qui.admin) return { statut: 403, erreur: { code: "admin", message: "Réservé aux administrateurs du clausier." } };
+    const l = await sql`SELECT * FROM moneta_correction WHERE statut = 'attente' ORDER BY le LIMIT 200`;
+    return { statut: 200, corps: { corrections: l } };
+  }
+  if (action === "acte_correction_trancher") {
+    if (!qui.admin) return { statut: 403, erreur: { code: "admin", message: "Réservé aux administrateurs du clausier." } };
+    const dec = corps.decision === "adoptee" ? "adoptee" : corps.decision === "ecartee" ? "ecartee" : null;
+    if (!dec) return { statut: 400, erreur: { code: "decision", message: "Décision illisible." } };
+    const [c] = await sql`UPDATE moneta_correction SET statut = ${dec}, tranchee_le = now(), tranchee_par = ${par}, clause_creee = ${t(corps.clause_creee, 40) || null}
+      WHERE id = ${Number(corps.cid) || 0} AND statut = 'attente' RETURNING *`;
+    if (!c) return { statut: 400, erreur: { code: "correction", message: "Correction introuvable ou déjà tranchée." } };
+    return { statut: 200, corps: { correction: c } };
+  }
   if (action === "acte_lister") {
     const lignes = await sql`SELECT * FROM moneta_acte WHERE clos_le IS NULL ORDER BY maj_le DESC LIMIT 200`;
     return { statut: 200, corps: { actes: lignes.map(a => { const v = vue(a, qui); delete v.choix; if (!v.membre) { delete v.versions; } return v; }) } };
@@ -125,7 +146,20 @@ export async function actes(action, corps, qui) {
   }
   if (!estMembre(a, qui)) return nonMembre();
 
-  if (action === "acte_lire") { const v = vue(a, qui); if (v.decide) v.demandes = a.demandes || []; return { statut: 200, corps: { acte: v } }; }
+  if (action === "acte_lire") {
+    const v = vue(a, qui); if (v.decide) v.demandes = a.demandes || [];
+    v.corrections = await sql`SELECT id, rubrique, texte, circonstances, par, le, statut FROM moneta_correction WHERE acte_id = ${a.id} ORDER BY le`;
+    return { statut: 200, corps: { acte: v } };
+  }
+  if (action === "acte_corriger") {   // lot 5
+    const texte = String(corps.texte ?? "").trim().slice(0, 20000), circ = t(corps.circonstances, 1500), rub = t(corps.rubrique, 40);
+    if (!rub || !texte) return { statut: 400, erreur: { code: "texte", message: "Texte de la clause corrigée manquant." } };
+    if (circ.length < 10) return { statut: 400, erreur: { code: "circonstances", message: "Indiquez les circonstances : pourquoi cette clause a dû être corrigée dans ce dossier." } };
+    const [c] = await sql`INSERT INTO moneta_correction (acte_id, type, rubrique, rubrique_titre, clause_ref, texte, circonstances, dossier, par)
+      VALUES (${a.id}, ${a.type}, ${rub}, ${t(corps.rubrique_titre, 200) || null}, ${t(corps.clause_ref, 40) || null}, ${texte}, ${circ},
+        ${(a.dossier_numero ? a.dossier_numero + " — " : "") + a.dossier_intitule}, ${par}) RETURNING id, rubrique, texte, circonstances, par, le, statut`;
+    return { statut: 200, corps: { correction: c } };
+  }
   if (action === "acte_decider") {   // lot 2 — le notaire du dossier (ou l'administrateur général)
     if (!estNotaire(a, qui)) return { statut: 403, erreur: { code: "notaire", message: "Seul le notaire du dossier accepte ou refuse une demande d'accès." } };
     const dem = Array.isArray(a.demandes) ? a.demandes : [], i = Number(corps.index);
