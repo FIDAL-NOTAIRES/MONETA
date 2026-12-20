@@ -25,6 +25,7 @@ async function table(sql) {
     membres jsonb NOT NULL DEFAULT '[]'::jsonb, cree_par text, ouvert_le timestamptz NOT NULL DEFAULT now(),
     choix jsonb NOT NULL DEFAULT '{}'::jsonb, versions jsonb NOT NULL DEFAULT '[]'::jsonb,
     premier_envoi_le timestamptz, clos_le timestamptz, maj_le timestamptz NOT NULL DEFAULT now())`;
+  await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS demandes jsonb NOT NULL DEFAULT '[]'::jsonb`;   // lot 2 (20/12/2026)
   _table = true;
 }
 const TYPES = new Set(["promesse-unilaterale", "promesse-synallagmatique", "vente", "donation-immeuble", "donation-parts", "statuts-sci"]);
@@ -37,11 +38,20 @@ function estMembre(acte, qui) {
   const k = cleNom(qui.personne?.prenom, qui.personne?.nom);
   return !!k && (acte.membres || []).some(m => cleNom(m.prenom, m.nom) === k);
 }
+// Lot 2 (20/12/2026, arbitrage de JFD du 18/12) : DEMANDE D'ACCÈS d'un clic — un collaborateur hors du dossier
+// (ex. remplacer un absent) demande l'accès ; le NOTAIRE du dossier (ou l'administrateur général) accepte ou refuse.
+function estNotaire(acte, qui) {
+  if (qui.admin) return true;
+  const k = cleNom(qui.personne?.prenom, qui.personne?.nom);
+  return !!k && (acte.membres || []).some(m => m.role === "notaire" && cleNom(m.prenom, m.nom) === k);
+}
 function vue(a, qui) {
   const ouvert = new Date(a.ouvert_le).getTime(), envoi = a.premier_envoi_le ? new Date(a.premier_envoi_le).getTime() : null;
   return { id: a.id, type: a.type, suivi_id: a.suivi_id, dossier_numero: a.dossier_numero, dossier_intitule: a.dossier_intitule,
     membres: a.membres, cree_par: a.cree_par, ouvert_le: a.ouvert_le, premier_envoi_le: a.premier_envoi_le, clos_le: a.clos_le,
-    versions: a.versions, choix: a.choix, membre: estMembre(a, qui),
+    versions: a.versions, choix: a.choix, membre: estMembre(a, qui), decide: estNotaire(a, qui),
+    demandes_attente: (a.demandes || []).filter(d => d.statut === "attente").length,
+    ma_demande: (() => { const k = cleNom(qui.personne?.prenom, qui.personne?.nom); const d = (a.demandes || []).filter(x => cleNom(x.prenom, x.nom) === k).pop(); return d ? { statut: d.statut, le: d.le } : null; })(),
     chrono_minutes: Math.round(((envoi || Date.now()) - ouvert) / 60000), chrono_arrete: !!envoi };
 }
 
@@ -67,7 +77,7 @@ export async function actes(action, corps, qui) {
 
   if (action === "acte_lister") {
     const lignes = await sql`SELECT * FROM moneta_acte WHERE clos_le IS NULL ORDER BY maj_le DESC LIMIT 200`;
-    return { statut: 200, corps: { actes: lignes.map(a => { const v = vue(a, qui); delete v.choix; return v; }) } };
+    return { statut: 200, corps: { actes: lignes.map(a => { const v = vue(a, qui); delete v.choix; if (!v.membre) { delete v.versions; } return v; }) } };
   }
   if (action === "acte_creer") {
     const type = t(corps.type, 40);
@@ -87,9 +97,32 @@ export async function actes(action, corps, qui) {
   }
   const a = await charger(corps.id);
   if (!a) return { statut: 404, erreur: { code: "absent", message: "Acte introuvable." } };
+  if (action === "acte_demander") {   // lot 2 — ouvert à toute personne qui a MONETA dans CARNET
+    if (estMembre(a, qui)) return { statut: 400, erreur: { code: "deja", message: "Vous avez déjà accès à cet acte." } };
+    const k = cleNom(qui.personne?.prenom, qui.personne?.nom);
+    if (!k) return { statut: 400, erreur: { code: "personne", message: "Votre nom n'est pas connu de CARNET : impossible de demander l'accès." } };
+    const dem = Array.isArray(a.demandes) ? a.demandes : [];
+    if (dem.some(d => d.statut === "attente" && cleNom(d.prenom, d.nom) === k)) return { statut: 400, erreur: { code: "attente", message: "Votre demande est déjà en attente auprès du notaire." } };
+    const d = { prenom: t(qui.personne.prenom, 60), nom: t(qui.personne.nom, 80), motif: t(corps.motif, 300), le: new Date().toISOString(), statut: "attente" };
+    await sql`UPDATE moneta_acte SET demandes = ${JSON.stringify(dem.concat([d]))}::jsonb WHERE id = ${a.id}`;
+    return { statut: 200, corps: { ok: true } };
+  }
   if (!estMembre(a, qui)) return nonMembre();
 
-  if (action === "acte_lire") return { statut: 200, corps: { acte: vue(a, qui) } };
+  if (action === "acte_lire") { const v = vue(a, qui); if (v.decide) v.demandes = a.demandes || []; return { statut: 200, corps: { acte: v } }; }
+  if (action === "acte_decider") {   // lot 2 — le notaire du dossier (ou l'administrateur général)
+    if (!estNotaire(a, qui)) return { statut: 403, erreur: { code: "notaire", message: "Seul le notaire du dossier accepte ou refuse une demande d'accès." } };
+    const dem = Array.isArray(a.demandes) ? a.demandes : [], i = Number(corps.index);
+    if (!dem[i] || dem[i].statut !== "attente") return { statut: 400, erreur: { code: "demande", message: "Demande introuvable ou déjà traitée." } };
+    const oui = corps.decision === "accepter";
+    dem[i] = { ...dem[i], statut: oui ? "acceptee" : "refusee", decide_le: new Date().toISOString(), decide_par: par };
+    let membres = Array.isArray(a.membres) ? a.membres : [];
+    if (oui && !membres.some(m => cleNom(m.prenom, m.nom) === cleNom(dem[i].prenom, dem[i].nom)))
+      membres = membres.concat([{ prenom: dem[i].prenom, nom: dem[i].nom, adresse: "", role: "renfort" }]);
+    await sql`UPDATE moneta_acte SET demandes = ${JSON.stringify(dem)}::jsonb, membres = ${JSON.stringify(membres)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    const v = vue(await charger(a.id), qui); v.demandes = dem;
+    return { statut: 200, corps: { acte: v } };
+  }
   if (action === "acte_choix") {
     const choix = corps.choix && typeof corps.choix === "object" ? corps.choix : {};
     const json = JSON.stringify(choix);
