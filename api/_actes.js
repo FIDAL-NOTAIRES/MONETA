@@ -10,9 +10,11 @@
 // La personne est reconnue par sa connexion CARNET (prénom et nom) ; les membres du dossier sont rapprochés par
 // prénom et nom. Le fichier commence par un tiret bas : Vercel n'en fait pas une adresse publique.
 import { neon } from "@neondatabase/serverless";
+import { analyserNegocie, etatNegocie } from "./_negocie.js";
 
 let _table = false, _sql = null;
 export function _injecter(f) { _sql = f; _table = false; }   // pour les essais hors ligne
+let _analyse = null; export function _injecterAnalyse(f) { _analyse = f; }   // essais : Claude simulé
 function base() {
   if (_sql) return _sql;
   if (!process.env.DATABASE_URL) { const e = new Error("Base absente : la variable DATABASE_URL n'est pas posée sur le projet moneta."); e.statut = 503; throw e; }
@@ -28,6 +30,7 @@ async function table(sql) {
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS demandes jsonb NOT NULL DEFAULT '[]'::jsonb`;   // lot 2 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS signature jsonb`;   // lot 3 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS retours jsonb NOT NULL DEFAULT '[]'::jsonb`;   // lot 4 (20/12/2026)
+  await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS negocie jsonb NOT NULL DEFAULT '{}'::jsonb`;   // 3.30 (20/12/2026)
   // lot 5 (20/12/2026) : corrections de clause proposées depuis un acte en cours, à trancher par un administrateur
   await sql`CREATE TABLE IF NOT EXISTS moneta_correction (id serial PRIMARY KEY, acte_id integer NOT NULL, type text NOT NULL,
     rubrique text NOT NULL, rubrique_titre text, clause_ref text, texte text NOT NULL, circonstances text NOT NULL, dossier text,
@@ -149,7 +152,41 @@ export async function actes(action, corps, qui) {
   if (action === "acte_lire") {
     const v = vue(a, qui); if (v.decide) v.demandes = a.demandes || [];
     v.corrections = await sql`SELECT id, rubrique, texte, circonstances, par, le, statut FROM moneta_correction WHERE acte_id = ${a.id} ORDER BY le`;
+    v.negocie = etatNegocie(a.negocie);
     return { statut: 200, corps: { acte: v } };
+  }
+  /* 3.30 — BLOC NÉGOCIÉ (arbitrages de JFD du 18/12) : dictée libre du notaire, relevé par Claude des valeurs des champs et
+     des choix entre rédactions, questions sur ce qui manque ; réponses enregistrées comme instructions orales. */
+  if (action === "acte_negocie") {
+    const texte = String(corps.texte ?? "").trim().slice(0, 20000);
+    if (texte.length < 15) return { statut: 400, erreur: { code: "texte", message: "Dictée trop courte : dites ce qui a été négocié (prix, durée, conditions…)." } };
+    const champs = [...new Set((Array.isArray(corps.champs) ? corps.champs : []).map(c => t(c, 82)).filter(c => /^\[[^\]\n]{1,80}\]$/.test(c)))].slice(0, 300);
+    const rubriques = (Array.isArray(corps.rubriques) ? corps.rubriques : []).slice(0, 120).map(r => ({ id: t(r.id, 40), titre: t(r.titre, 160),
+      options: (Array.isArray(r.options) ? r.options : []).slice(0, 8).map(o => ({ id: t(o.id, 40), etoile: !!o.etoile, extrait: t(o.extrait, 300) })).filter(o => o.id) }))
+      .filter(r => r.id && r.options.length > 1);
+    let an;
+    try { an = await (_analyse || analyserNegocie)({ texte, champs, rubriques, type: a.type }); }
+    catch (e) { return { statut: e.code === "cle" ? 503 : 502, erreur: { code: e.code || "negocie", message: "Analyse du négocié en échec : " + (e.message || e) } }; }
+    const extraits = {}; an.valeurs.forEach(v => extraits[v.champ] = v.extrait); an.choix.forEach(c => extraits[c.rubrique] = c.extrait);
+    const neg = a.negocie && typeof a.negocie === "object" ? a.negocie : {};
+    const entree = { source: corps.source === "oral_suivi" ? "oral_suivi" : "oral_moneta", le: new Date().toISOString(), par, texte,
+      valeurs: an.valeurs.map(({ champ, valeur }) => ({ champ, valeur })), choix: an.choix.map(({ rubrique, clause }) => ({ rubrique, clause })), questions: an.questions, extraits, cout: an.cout || 0 };
+    const suite = { ...neg, entrees: (Array.isArray(neg.entrees) ? neg.entrees : []).concat([entree]).slice(-60) };
+    await sql`UPDATE moneta_acte SET negocie = ${JSON.stringify(suite)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { negocie: etatNegocie(suite), analyse: { valeurs: an.valeurs.length, choix: an.choix.length, questions: an.questions.length, cout: an.cout || 0 } } };
+  }
+  if (action === "acte_negocie_repondre") {   // réponses aux questions (source « réponse ») et questions écartées
+    const neg = a.negocie && typeof a.negocie === "object" ? a.negocie : {};
+    const rep = (Array.isArray(corps.reponses) ? corps.reponses : []).slice(0, 60).map(r => ({ cle: t(r.cle, 120), valeur: t(r.valeur, 500) })).filter(r => r.cle && r.valeur);
+    const valeurs = rep.filter(r => r.cle.startsWith("[")).map(r => ({ champ: r.cle, valeur: r.valeur }));
+    const choix = rep.filter(r => !r.cle.startsWith("[")).map(r => ({ rubrique: r.cle, clause: r.valeur }));
+    const ecartees = [...new Set((Array.isArray(neg.ecartees) ? neg.ecartees : []).concat((Array.isArray(corps.ecarter) ? corps.ecarter : []).map(x => t(x, 120)).filter(Boolean)))].slice(-300);
+    if (!valeurs.length && !choix.length && ecartees.length === (neg.ecartees || []).length) return { statut: 400, erreur: { code: "vide", message: "Aucune réponse à enregistrer." } };
+    let entrees = Array.isArray(neg.entrees) ? neg.entrees : [];
+    if (valeurs.length || choix.length) entrees = entrees.concat([{ source: "reponse", le: new Date().toISOString(), par, valeurs, choix }]).slice(-60);
+    const suite = { ...neg, entrees, ecartees };
+    await sql`UPDATE moneta_acte SET negocie = ${JSON.stringify(suite)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { negocie: etatNegocie(suite) } };
   }
   if (action === "acte_corriger") {   // lot 5
     const texte = String(corps.texte ?? "").trim().slice(0, 20000), circ = t(corps.circonstances, 1500), rub = t(corps.rubrique, 40);
