@@ -34,7 +34,7 @@ async function interrogerCarnet(jeton) {
   if (r.status === 423) return { ferme: (d && d.ferme) || {}, message: (d && d.erreur) || "L'étude est fermée." };
   if (!r.ok) return { refuse: true };
   if (!d || typeof d !== "object") return { muet: true };
-  return { le: Date.now(), fin: d.plage && d.plage.fin ? Number(d.plage.fin) : 0, acces: d.acces && typeof d.acces === "object" ? d.acces : {}, provisoire: !!d.provisoire, personne: d.personne || null };
+  return { le: Date.now(), fin: d.plage && d.plage.fin ? Number(d.plage.fin) : 0, acces: d.acces && typeof d.acces === "object" ? d.acces : {}, provisoire: !!d.provisoire, personne: d.personne || null, admin: d.admin_general === true };
 }
 
 // Rend { ok: true, niveau, personne } ou { ok: false, code, message, expire }.
@@ -62,7 +62,7 @@ export async function verifierPersonne(req, outil, niveauMin = 1) {
   const niveau = Number(v.acces[outil]) || 0;
   if (niveau < 1) return refus(403, "Votre compte n'a pas accès à cet outil : demandez l'ouverture à l'administrateur.");
   if (niveau < niveauMin) return refus(403, "Cette fonction demande la version payante : elle n'est pas ouverte pour votre compte.");
-  return { ok: true, niveau, personne: v.personne };
+  return { ok: true, niveau, personne: v.personne, admin: !!v.admin };   // 20/12/2026 : l'administrateur général voit tous les actes en cours
 }
 
 // pour les essais hors ligne
