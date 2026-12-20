@@ -42,8 +42,36 @@ async function table(sql) {
   await sql`CREATE TABLE IF NOT EXISTS moneta_correction (id serial PRIMARY KEY, acte_id integer NOT NULL, type text NOT NULL,
     rubrique text NOT NULL, rubrique_titre text, clause_ref text, texte text NOT NULL, circonstances text NOT NULL, dossier text,
     par text, le timestamptz NOT NULL DEFAULT now(), statut text NOT NULL DEFAULT 'attente', tranchee_le timestamptz, tranchee_par text, clause_creee text)`;
+  // 3.37 (20/12/2026) — RÈGLES DE L'ÉTUDE, modifiables par l'administrateur général seul, chaque changement au journal
+  await sql`CREATE TABLE IF NOT EXISTS moneta_regle (cle text PRIMARY KEY, ordre integer NOT NULL DEFAULT 100, titre text NOT NULL, texte text NOT NULL,
+    actif boolean NOT NULL DEFAULT true, seuils jsonb NOT NULL DEFAULT '{}'::jsonb, maj_le timestamptz NOT NULL DEFAULT now(), maj_par text)`;
+  await sql`CREATE TABLE IF NOT EXISTS moneta_regle_journal (id serial PRIMARY KEY, cle text NOT NULL, le timestamptz NOT NULL DEFAULT now(), par text, avant jsonb, apres jsonb)`;
+  for (const r of REGLES_DEPART)
+    await sql`INSERT INTO moneta_regle (cle, ordre, titre, texte, seuils, maj_par) VALUES (${r.cle}, ${r.ordre}, ${r.titre}, ${r.texte}, ${JSON.stringify(r.seuils || {})}::jsonb, 'règle de départ (arbitrages du 18/12/2026)')
+      ON CONFLICT (cle) DO NOTHING`;
   _table = true;
 }
+/* 3.37 (20/12/2026, arbitrage de JFD du 18/12) — RÈGLES DE L'ÉTUDE : les politiques internes arrêtées par JFD, réunies dans un
+   écran lisible par tous et modifiable par l'administrateur général seul. Les seuils chiffrés sont repris dans le texte par
+   {nom} et seront lus par les alertes de MONETA au lieu d'être figés dans le code. Une règle n'est jamais effacée : on la
+   désactive. Les règles de départ ne sont posées qu'une fois (une règle modifiée n'est jamais remise à l'état de départ). */
+export const REGLES_DEPART = [
+  { cle: "entree_anticipee", ordre: 10, titre: "Pas d'entrée dans les lieux avant la vente",
+    texte: "L'étude n'accepte jamais d'entrée dans les lieux avant la vente : pas de convention d'occupation précaire. Si la demande apparaît, MONETA la signale avec cette règle." },
+  { cle: "indemnite_immobilisation", ordre: 20, titre: "Indemnité d'immobilisation", seuils: { annoncee: 10, versee: 5 },
+    texte: "Indemnité annoncée à {annoncee} % du prix, versée à hauteur de {versee} % (séquestre à l'étude) ; le solde est versé à la suite de la réalisation de la dernière condition suspensive." },
+  { cle: "vente_prealable", ordre: 30, titre: "Condition de vente préalable",
+    texte: "Pas de promesse sous condition suspensive de vente préalable du bien de l'acquéreur si celui-ci n'a pas déjà signé sa propre promesse de vente." },
+  { cle: "capacite", ordre: 40, titre: "Capacité des parties", seuils: { alerte: 80, certificat: 85 },
+    texte: "Dès {alerte} ans : « Connaissez-vous le client ou avez-vous pu échanger avec lui pour vous assurer de sa capacité ? » Après {certificat} ans : « Usage de l'office : demande de certificat médical à prévoir. » Alerte possible à tout âge en cas de doute." },
+  { cle: "acquisition_plusieurs", ordre: 50, titre: "Acquisition à plusieurs",
+    texte: "Pas de clause d'accroissement (tontine), jugée très dangereuse : préférer les testaments et une répartition selon l'apport de chacun. S'ils ne sont pas mariés, leur recommander des testaments et un PACS." },
+  { cle: "pret_avant_2016", ordre: 60, titre: "Prêt du vendeur antérieur au 1er juillet 2016",
+    texte: "La demande de décompte de remboursement anticipé est mise en attente de la validation du collaborateur. Alerte : « Attention : prêt antérieur au 1er juillet 2016. Le décompte de remboursement anticipé peut être facturé selon le contrat. Merci de vérifier auprès du conseiller bancaire avant d'en faire la demande. »" },
+  { cle: "transmission_projet", ordre: 70, titre: "Transmission du projet",
+    texte: "On ne freine jamais la transmission d'un projet : les parties doivent le lire et l'approuver le plus en amont possible. Les manques sont signalés, sans bloquer l'envoi. Seules la signature et la notification de la promesse attendent une documentation de copropriété complète." },
+];
+const vueRegle = r => ({ cle: r.cle, ordre: r.ordre, titre: r.titre, texte: r.texte, actif: r.actif, seuils: r.seuils || {}, maj_le: r.maj_le, maj_par: r.maj_par });
 const TYPES = new Set(["promesse-unilaterale", "promesse-synallagmatique", "vente", "donation-immeuble", "donation-parts", "statuts-sci"]);
 const t = (v, n) => String(v ?? "").trim().slice(0, n);
 export const cleNom = (prenom, nom) => (String(prenom || "") + " " + String(nom || "")).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]+/g, " ").trim();
@@ -132,6 +160,32 @@ export async function actes(action, corps, qui) {
   const charger = async id => { const [a] = await sql`SELECT * FROM moneta_acte WHERE id = ${Number(id) || 0}`; return a || null; };
 
   if (action === "acte_dossiers") return { statut: 200, corps: await dossiersSuivi() };
+  if (action === "acte_regles_lire") {   // 3.37 — tout le monde lit ; le journal est réservé à l'administrateur général
+    const regles = (await sql`SELECT * FROM moneta_regle ORDER BY ordre, cle`).map(vueRegle);
+    const journal = qui.admin ? await sql`SELECT id, cle, le, par, avant, apres FROM moneta_regle_journal ORDER BY id DESC LIMIT 50` : undefined;
+    return { statut: 200, corps: { regles, modifiable: !!qui.admin, journal } };
+  }
+  if (action === "acte_regles_modifier") {   // 3.37 — administrateur général seul
+    if (!qui.admin) return { statut: 403, erreur: { code: "admin", message: "Les règles de l'étude ne sont modifiables que par l'administrateur général." } };
+    const titre = t(corps.titre, 200), texte = t(corps.texte, 4000);
+    if (!titre || !texte) return { statut: 400, erreur: { code: "regle", message: "Intitulé et texte de la règle obligatoires." } };
+    const seuils = {};
+    for (const [k, v] of Object.entries(corps.seuils && typeof corps.seuils === "object" ? corps.seuils : {}).slice(0, 12)) {
+      const n = Number(String(v).replace(",", "."));
+      if (/^[a-z_]{1,30}$/.test(k) && Number.isFinite(n)) seuils[k] = n;
+    }
+    const manquants = [...texte.matchAll(/\{([a-z_]{1,30})\}/g)].map(m => m[1]).filter(k => !(k in seuils));
+    if (manquants.length) return { statut: 400, erreur: { code: "seuil", message: `Seuil sans valeur dans le texte : {${manquants.join("}, {")}}.` } };
+    let cle = t(corps.cle, 40);
+    const [avant] = cle ? await sql`SELECT * FROM moneta_regle WHERE cle = ${cle}` : [];
+    if (cle && !avant) return { statut: 404, erreur: { code: "regle", message: "Règle introuvable." } };
+    if (!cle) cle = "regle_" + Date.now().toString(36);
+    const actif = corps.actif !== false, ordre = avant ? (Number.isInteger(corps.ordre) ? corps.ordre : avant.ordre) : (Number.isInteger(corps.ordre) ? corps.ordre : 1000);
+    const [apres] = await sql`INSERT INTO moneta_regle (cle, ordre, titre, texte, actif, seuils, maj_le, maj_par) VALUES (${cle}, ${ordre}, ${titre}, ${texte}, ${actif}, ${JSON.stringify(seuils)}::jsonb, now(), ${par})
+      ON CONFLICT (cle) DO UPDATE SET ordre = EXCLUDED.ordre, titre = EXCLUDED.titre, texte = EXCLUDED.texte, actif = EXCLUDED.actif, seuils = EXCLUDED.seuils, maj_le = now(), maj_par = EXCLUDED.maj_par RETURNING *`;
+    await sql`INSERT INTO moneta_regle_journal (cle, par, avant, apres) VALUES (${cle}, ${par}, ${avant ? JSON.stringify(vueRegle(avant)) : null}::jsonb, ${JSON.stringify(vueRegle(apres))}::jsonb)`;
+    return { statut: 200, corps: { regle: vueRegle(apres) } };
+  }
 
   // Lot 5 (arbitrages de JFD du 18/12) : la correction d'une clause par un collaborateur dans un acte monté remonte comme
   // PROPOSITION pour le clausier, avec les CIRCONSTANCES du dossier ; un administrateur l'adopte comme VARIANTE (jamais à la
