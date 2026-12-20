@@ -187,7 +187,24 @@ export async function actes(action, corps, qui) {
   }
   /* 3.30 — BLOC NÉGOCIÉ (arbitrages de JFD du 18/12) : dictée libre du notaire, relevé par Claude des valeurs des champs et
      des choix entre rédactions, questions sur ce qui manque ; réponses enregistrées comme instructions orales. */
-  if (action === "acte_negocie" || action === "acte_negocie_suivi") {
+  /* 3.33 — SOURCE COMMENTE (arbitrage de JFD du 20/12) : seul celui qui a tenu le rendez-vous (ou l'administrateur général)
+     voit ses comptes rendus et les verse ; les membres du dossier ne voient que les valeurs relevées, jamais la transcription.
+     Les comptes rendus sont lus dans la base partagée avec COMMENTE (table compte_rendu). */
+  if (action === "acte_comptes_rendus") {
+    if (!qui.numero && !qui.admin) return { statut: 200, corps: { comptes: [] } };
+    let l = [];
+    try { l = await sql`SELECT id, personne, dossier, debut, maj, consolide, length(texte) AS taille FROM compte_rendu
+      WHERE (${!!qui.admin}::boolean OR personne_id = ${Number(qui.numero) || 0}) ORDER BY maj DESC LIMIT 100`; }
+    catch (e) { if (!/compte_rendu/.test(String(e.message))) throw e; }
+    const verses = new Set((a.negocie?.commente_lus || []).map(Number));
+    const cle = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const mots = cle((a.dossier_numero || "") + " " + a.dossier_intitule).split(" ").filter(m => m.length > 2);
+    const score = d => { const k = " " + cle(d) + " "; return (a.dossier_numero && k.includes(" " + cle(a.dossier_numero) + " ") ? 10 : 0) + mots.filter(m => k.includes(" " + m + " ")).length; };
+    const comptes = l.map(x => ({ id: Number(x.id), dossier: x.dossier, personne: x.personne, debut: x.debut, le: x.maj, consolide: !!x.consolide, taille: Number(x.taille) || 0, verse: verses.has(Number(x.id)), proche: score(x.dossier) }))
+      .sort((p, q) => q.proche - p.proche);
+    return { statut: 200, corps: { comptes } };
+  }
+  if (action === "acte_negocie" || action === "acte_negocie_suivi" || action === "acte_negocie_commente") {
     // 3.32 — instructions données dans SUIVI : lues par MONETA, seules les nouvelles sont analysées, puis marquées lues
     let texte = String(corps.texte ?? "").trim().slice(0, 20000), source = "oral_moneta", lues = [];
     if (action === "acte_negocie_suivi") {
@@ -199,20 +216,32 @@ export async function actes(action, corps, qui) {
       if (!nouv.length) return { statut: 400, erreur: { code: "vide", message: "Aucune nouvelle instruction dans SUIVI." } };
       texte = nouv.map(n => `(${n.date_evt}) ${n.texte}`).join("\n").slice(0, 20000); source = "oral_suivi"; lues = nouv.map(n => Number(n.id));
     }
+    let cr = null;
+    if (action === "acte_negocie_commente") {
+      let l = [];
+      try { l = await sql`SELECT id, personne_id, dossier, debut, texte FROM compte_rendu WHERE id = ${Number(corps.cr_id) || 0}`; }
+      catch (e) { if (!/compte_rendu/.test(String(e.message))) throw e; }
+      if (!l.length || (!qui.admin && Number(l[0].personne_id) !== Number(qui.numero))) return { statut: 404, erreur: { code: "cr", message: "Ce compte rendu n'est pas à votre disposition : seul celui qui a tenu le rendez-vous le verse." } };
+      if ((a.negocie?.commente_lus || []).map(Number).includes(Number(l[0].id))) return { statut: 400, erreur: { code: "deja", message: "Ce compte rendu est déjà versé dans le négocié de cet acte." } };
+      cr = { id: Number(l[0].id), dossier: l[0].dossier, debut: l[0].debut };
+      texte = String(l[0].texte || "").slice(0, 60000); source = "commente";
+    }
     if (texte.length < 15) return { statut: 400, erreur: { code: "texte", message: "Dictée trop courte : dites ce qui a été négocié (prix, durée, conditions…)." } };
     const champs = [...new Set((Array.isArray(corps.champs) ? corps.champs : []).map(c => t(c, 82)).filter(c => /^\[[^\]\n]{1,80}\]$/.test(c)))].slice(0, 300);
     const rubriques = (Array.isArray(corps.rubriques) ? corps.rubriques : []).slice(0, 120).map(r => ({ id: t(r.id, 40), titre: t(r.titre, 160),
       options: (Array.isArray(r.options) ? r.options : []).slice(0, 8).map(o => ({ id: t(o.id, 40), etoile: !!o.etoile, extrait: t(o.extrait, 300) })).filter(o => o.id) }))
       .filter(r => r.id && r.options.length > 1);
     let an;
-    try { an = await (_analyse || analyserNegocie)({ texte, champs, rubriques, type: a.type }); }
+    try { an = await (_analyse || analyserNegocie)({ texte, champs, rubriques, type: a.type, nature: source === "commente" ? "commente" : "dictee" }); }
     catch (e) { return { statut: e.code === "cle" ? 503 : 502, erreur: { code: e.code || "negocie", message: "Analyse du négocié en échec : " + (e.message || e) } }; }
     const extraits = {}; an.valeurs.forEach(v => extraits[v.champ] = v.extrait); an.choix.forEach(c => extraits[c.rubrique] = c.extrait);
     const neg = a.negocie && typeof a.negocie === "object" ? a.negocie : {};
-    const entree = { source, le: new Date().toISOString(), par, texte,
+    if (cr) Object.keys(extraits).forEach(k => delete extraits[k]);   // jamais de citation de la transcription
+    const entree = { source, le: new Date().toISOString(), par, texte: cr ? `Compte rendu COMMENTE du ${String(cr.debut instanceof Date ? cr.debut.toISOString() : cr.debut).slice(0, 10).split("-").reverse().join("/")} — ${cr.dossier} (transcription non reprise)` : texte,
       valeurs: an.valeurs.map(({ champ, valeur }) => ({ champ, valeur })), choix: an.choix.map(({ rubrique, clause }) => ({ rubrique, clause })), questions: an.questions, extraits, cout: an.cout || 0 };
     const suite = { ...neg, entrees: (Array.isArray(neg.entrees) ? neg.entrees : []).concat([entree]).slice(-60),
-      suivi_lues: [...new Set((Array.isArray(neg.suivi_lues) ? neg.suivi_lues : []).concat(lues))].slice(-500) };
+      suivi_lues: [...new Set((Array.isArray(neg.suivi_lues) ? neg.suivi_lues : []).concat(lues))].slice(-500),
+      commente_lus: [...new Set((Array.isArray(neg.commente_lus) ? neg.commente_lus : []).concat(cr ? [cr.id] : []))].slice(-200) };
     await sql`UPDATE moneta_acte SET negocie = ${JSON.stringify(suite)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
     const etat = etatNegocie(suite); if (a.suivi_id) etat.suivi = { nouvelles: [] };
     return { statut: 200, corps: { negocie: etat, analyse: { valeurs: an.valeurs.length, choix: an.choix.length, questions: an.questions.length, cout: an.cout || 0 } } };
