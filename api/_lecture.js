@@ -13,15 +13,46 @@
      ANTHROPIC_MODEL     facultatif, défaut ci-dessous (le même que TRENTE)
    ===================================================================== */
 export const VERSION_LECTURE = "1.0";
-export const MODELE = process.env.ANTHROPIC_MODEL || "claude-sonnet-4-5";
+export const MODELE = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";   // 20/12/2026 — claude-sonnet-4-5 retiré par Anthropic le 30/11/2026 (tous les appels rendaient « API 404 »)
 // Tarifs publics en dollars par million de jetons (entrée, sortie), relevés le 09/10/2026.
 // Un modèle absent de la table est estimé au tarif Sonnet, et l'estimatif le dit.
-const TARIFS = { "claude-sonnet-4-5": [3, 15], "claude-sonnet-4-6": [3, 15], "claude-sonnet-4": [3, 15],
+// 20/12/2026 — Sonnet 5.5 et Sonnet 5 : 2 $ / 10 $ (tarif public relevé le 20/12/2026).
+const TARIFS = { "claude-sonnet-5-5": [2, 10], "claude-sonnet-5": [2, 10], "claude-sonnet-4-5": [3, 15], "claude-sonnet-4-6": [3, 15], "claude-sonnet-4": [3, 15],
                  "claude-haiku-4-5": [1, 5], "claude-opus-4-5": [5, 25], "claude-opus-4-6": [5, 25] };
 export function tarif() {
   const cle = Object.keys(TARIFS).find(k => MODELE === k || MODELE.startsWith(k + "-"));
-  return { modele: MODELE, entree: (TARIFS[cle] || TARIFS["claude-sonnet-4-5"])[0], sortie: (TARIFS[cle] || TARIFS["claude-sonnet-4-5"])[1], suppose: !cle,
+  return { modele: MODELE, entree: (TARIFS[cle] || TARIFS["claude-sonnet-5-5"])[0], sortie: (TARIFS[cle] || TARIFS["claude-sonnet-5-5"])[1], suppose: !cle,
            disponible: !!process.env.ANTHROPIC_API_KEY };
+}
+/* ---------- ADAPTATION AU MODÈLE, EN UN SEUL ENDROIT (20/12/2026) ----------
+   Tous les moteurs payants de MONETA (lecture, neutralisation, indication, nuage, propositions, assistant, négocié, cohérence)
+   importent ce fichier et envoient à Claude « temperature » sans réglage de réflexion. Or les modèles de la génération 5
+   REFUSENT « temperature » (erreur 400) et RÉFLÉCHISSENT d'office, ce qui mangerait le plafond de réponse (max_tokens).
+   Plutôt que de retoucher huit fichiers, l'appel à api.anthropic.com est adapté ici, au passage :
+     - modèle de génération 5 : « temperature », « top_p », « top_k » retirés ; réflexion préalable coupée (thinking « between_tools ») ;
+     - si l'API refuse quand même un de ces réglages (400 qui le nomme), l'appel est refait UNE fois sans lui.
+   Les autres appels (base, MORNING, SUIVI…) ne sont pas touchés. */
+const GENERATION_5 = /^claude-(sonnet|opus|haiku|fable|mythos)-5/;
+export function adapterCorps(corps) {
+  if (!corps || typeof corps.model !== "string" || !GENERATION_5.test(corps.model)) return corps;
+  const { temperature, top_p, top_k, ...reste } = corps;
+  return reste.thinking ? reste : { ...reste, thinking: { type: "between_tools" } };
+}
+if (!globalThis.__monetaFetchAdapte) {
+  const fetchOrigine = globalThis.fetch.bind(globalThis);
+  globalThis.__monetaFetchAdapte = true;
+  globalThis.fetch = async (url, options = {}) => {
+    if (typeof url !== "string" || !url.startsWith("https://api.anthropic.com/v1/messages") || typeof options.body !== "string") return fetchOrigine(url, options);
+    let corps; try { corps = JSON.parse(options.body); } catch { return fetchOrigine(url, options); }
+    let envoi = adapterCorps(corps);
+    let rep = await fetchOrigine(url, { ...options, body: JSON.stringify(envoi) });
+    if (rep.status !== 400) return rep;
+    const texte = await rep.text();
+    const refaire = /thinking/i.test(texte) && envoi.thinking ? (({ thinking, ...r }) => r)(envoi)
+                  : /temperature|top_p|top_k/i.test(texte) && ("temperature" in envoi || "top_p" in envoi || "top_k" in envoi) ? (({ temperature, top_p, top_k, ...r }) => r)(envoi) : null;
+    if (!refaire) return new Response(texte, { status: 400, headers: rep.headers });
+    return fetchOrigine(url, { ...options, body: JSON.stringify(refaire) });
+  };
 }
 const CONSIGNE = `Tu es le clerc d'un office notarial français. Tu reçois des pages d'un acte notarié scanné : pour chaque page, son image et le texte qu'une reconnaissance automatique de caractères en a tiré (souvent fautif, parfois vide, notamment sur l'écriture manuscrite).
 
