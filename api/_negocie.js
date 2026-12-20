@@ -73,25 +73,56 @@ export function etatNegocie(neg) {
   for (const e of entrees) {
     const put = (k, valeur, nature) => {
       if (!cles.has(k)) cles.set(k, { nature, par: new Map() });
-      cles.get(k).par.set(famille(e.source), { valeur, source: e.source, le: e.le, par: e.par, extrait: e.extraits?.[k] || "" });
+      const f = famille(e.source), avant = cles.get(k).par.get(f);
+      if (!avant || String(e.le) >= String(avant.le)) cles.get(k).par.set(f, { valeur, source: e.source, le: e.le, par: e.par, extrait: e.extraits?.[k] || "" });
     };
     (e.valeurs || []).forEach(v => put(v.champ, v.valeur, "champ"));
     (e.choix || []).forEach(c => put(c.rubrique, c.clause, "rubrique"));
   }
   const points = [], contradictions = [];
   for (const [k, { nature, par }] of cles) {
+    // une décision écarte les valeurs plus anciennes qu'elle ; une source arrivée après peut de nouveau la contredire
     const t = par.get("tranche");
-    const lst = [...par.entries()].filter(([f]) => f !== "tranche").map(([, x]) => x);
-    if (t) { points.push({ cle: k, nature, ...t, tranche: true }); continue; }
+    const lst = [...par.values()].filter(x => !t || x === t || String(x.le) > String(t.le));
+    if (t && lst.length === 1) { points.push({ cle: k, nature, ...t, tranche: true }); continue; }
     const distinctes = [...new Map(lst.map(x => [norme(x.valeur), x])).values()];
     if (distinctes.length > 1) contradictions.push({ cle: k, nature, versions: distinctes });
     else points.push({ cle: k, nature, ...lst.sort((a, b) => String(b.le).localeCompare(String(a.le)))[0] });
   }
   // questions encore ouvertes : celles de la dernière analyse dont la clé n'a pas reçu de valeur depuis
+  // 3.31 — contradictions envoyées au notaire : état et délais (relance à deux jours ouvrés, collaborateur prévenu ensuite)
+  const qn = Array.isArray(neg?.questions_notaire) ? neg.questions_notaire : [];
+  contradictions.forEach(c => { const q = qn.filter(x => x.cle === c.cle && x.statut === "attente").pop(); if (q) c.au_notaire = { ...q, ...delais(q.envoyee_le) }; });
   const derniere = [...entrees].reverse().find(e => Array.isArray(e.questions));
   const connues = new Set([...cles.keys()]);
   const questions = (derniere?.questions || []).filter(q => !connues.has(q.cle) && !(neg?.ecartees || []).includes(q.cle));
   return { points, contradictions, questions, entrees: entrees.map(e => ({ source: e.source, libelle: SOURCES[e.source] || e.source, le: e.le, par: e.par, texte: e.texte || "" })) };
+}
+
+/* JOURS OUVRÉS (3.31) : du lundi au vendredi, hors jours fériés légaux de métropole (art. L3133-1 C. trav. : 1er janvier,
+   lundi de Pâques, 1er mai, 8 mai, Ascension, lundi de Pentecôte, 14 juillet, 15 août, 1er novembre, 11 novembre, 25 décembre). */
+function paques(a) {   // dimanche de Pâques (calcul de Meeus)
+  const b = a % 19, c = Math.floor(a / 100), d = a % 100, e = Math.floor(c / 4), f = c % 4, g = Math.floor((c + 8) / 25), h = Math.floor((c - g + 1) / 3);
+  const i = (19 * b + c - e - h + 15) % 30, k = Math.floor(d / 4), l = d % 4, m = (32 + 2 * f + 2 * k - i - l) % 7, n = Math.floor((b + 11 * i + 22 * m) / 451);
+  const mois = Math.floor((i + m - 7 * n + 114) / 31), jour = ((i + m - 7 * n + 114) % 31) + 1;
+  return Date.UTC(a, mois - 1, jour);
+}
+const _feries = new Map();
+function feries(a) {
+  if (_feries.has(a)) return _feries.get(a);
+  const p = paques(a), j = 86400000, f = new Set(["01-01", "05-01", "05-08", "07-14", "08-15", "11-01", "11-11", "12-25"].map(x => `${a}-${x}`));
+  [p + j, p + 39 * j, p + 50 * j].forEach(t => f.add(new Date(t).toISOString().slice(0, 10)));
+  _feries.set(a, f); return f;
+}
+export function estOuvre(t) { const d = new Date(t), w = d.getUTCDay(); return w !== 0 && w !== 6 && !feries(d.getUTCFullYear()).has(d.toISOString().slice(0, 10)); }
+export function joursOuvres(depuis, jusqua = Date.now()) {   // jours ouvrés entiers écoulés après le jour de l'envoi
+  let n = 0, t = Date.UTC(...(d => [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()])(new Date(depuis))) + 86400000;
+  for (; t <= jusqua && n < 400; t += 86400000) if (estOuvre(t)) n++;
+  return n;
+}
+export function delais(envoyee_le, maintenant = Date.now()) {
+  const n = joursOuvres(envoyee_le, maintenant);
+  return { jours_ouvres: n, relance: n >= 2, prevenir_collaborateur: n >= 4 };
 }
 
 /* PLAFOND MENSUEL DES APPELS PAYANTS (18/12/2026, JFD) — tenu par MORNING (/api/plafond) : 10 $ puis paliers de 5 $.
