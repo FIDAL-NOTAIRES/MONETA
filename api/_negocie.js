@@ -26,10 +26,10 @@ Règles impératives :
 Réponds UNIQUEMENT par un objet JSON, sans texte autour :
 {"valeurs":[{"champ":"[PRIX]","valeur":"...","extrait":"..."}],"choix":[{"rubrique":"...","clause":"...","extrait":"..."}],"questions":[{"cle":"[CHAMP] ou identifiant de rubrique","question":"...","proposition":"..."}]}`;
 
-export async function analyserNegocie({ texte, champs, rubriques, type }) {
+export async function analyserNegocie({ texte, champs, rubriques, type, nature }) {
   const cle = process.env.ANTHROPIC_API_KEY;
   if (!cle) { const e = new Error("ANTHROPIC_API_KEY absente des variables d'environnement Vercel du projet MONETA"); e.code = "cle"; throw e; }
-  const corps = `TYPE D'ACTE : ${type}\n\nDICTÉE DU NOTAIRE :\n${texte}\n\n`
+  const corps = `TYPE D'ACTE : ${type}\n\n${nature === "commente" ? "TRANSCRIPTION AUTOMATIQUE DU RENDEZ-VOUS AVEC LES CLIENTS (interlocuteurs non distingués ; ne retiens que ce qui a été convenu, pas les hypothèses évoquées puis écartées)" : "DICTÉE DU NOTAIRE"} :\n${texte}\n\n`
     + `CHAMPS DU PROJET :\n${champs.length ? champs.join("\n") : "(aucun)"}\n\n`
     + `RUBRIQUES À CHOIX :\n${rubriques.length ? rubriques.map(r => `— ${r.id} : ${r.titre}\n${r.options.map(o => `   · ${o.id}${o.etoile ? " (étoile)" : ""} : ${o.extrait}`).join("\n")}`).join("\n") : "(aucune)"}`;
   const rep = await fetchIA("https://api.anthropic.com/v1/messages", {
