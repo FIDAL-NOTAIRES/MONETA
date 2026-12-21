@@ -464,7 +464,7 @@ export async function actes(action, corps, qui) {
      répartition du prix d'un bien démembré (barème de l'art. 669 CGI). Gardées avec l'acte, comme le reste du dossier. */
   if (action === "acte_parties") {
     const l = (Array.isArray(corps.parties) ? corps.parties : []).slice(0, 20).map(x => ({ nom: t(x.nom, 120), naissance: dateIso(x.naissance),
-      qualite: t(x.qualite, 40), usufruitier: !!x.usufruitier })).filter(x => x.nom || x.naissance);
+      qualite: t(x.qualite, 40), usufruitier: !!x.usufruitier, statut: t(x.statut, 40), residence: t(x.residence, 40) })).filter(x => x.nom || x.naissance);
     await sql`UPDATE moneta_acte SET parties = ${JSON.stringify(l)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
     return { statut: 200, corps: { parties: l } };
   }
