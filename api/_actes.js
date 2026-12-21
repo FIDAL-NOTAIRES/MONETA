@@ -456,7 +456,7 @@ export async function actes(action, corps, qui) {
   if (action === "acte_annexes") {
     const l = (Array.isArray(corps.annexes) ? corps.annexes : []).slice(0, 200).map(x => ({ cle: t(x.cle, 80), libelle: t(x.libelle, 200), rubrique: t(x.rubrique, 40) || null,
       manuelle: !!x.manuelle, fichier: x.fichier ? { nom: t(x.fichier.nom, 160), taille: Math.max(0, Math.min(2e9, Number(x.fichier.taille) || 0)) } : null,
-      etabli_le: dateIso(x.etabli_le), resultat: ["negatif", "positif"].includes(x.resultat) ? x.resultat : null })).filter(x => x.cle);   // 3.43 — date d'établissement de la pièce
+      etabli_le: dateIso(x.etabli_le), resultat: ["negatif", "positif"].includes(x.resultat) ? x.resultat : null, classe: /^[A-G]$/.test(x.classe || "") ? x.classe : null })).filter(x => x.cle);   // 3.43 — date d'établissement de la pièce
     await sql`UPDATE moneta_acte SET annexes = ${JSON.stringify(l)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
     return { statut: 200, corps: { annexes: l } };
   }
