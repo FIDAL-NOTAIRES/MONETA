@@ -39,6 +39,7 @@ async function table(sql) {
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS coherence jsonb`;   // 3.35 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS preemption jsonb`;   // 3.40 (20/12/2026) — délais de préemption
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS parties jsonb NOT NULL DEFAULT '[]'::jsonb`;   // 3.43 (21/12/2026) — dates de naissance des parties (capacité, démembrement)
+  await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS dossier jsonb NOT NULL DEFAULT '{}'::jsonb`;   // 3.49 (21/12/2026) — pièces attendues avant le montage et contexte du dossier
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS releve jsonb`;   // 3.36 (20/12/2026) — date, auteur, version de la dernière relecture
   await sql`CREATE TABLE IF NOT EXISTS moneta_releve (acte_id integer PRIMARY KEY, texte text NOT NULL, le timestamptz NOT NULL DEFAULT now())`;   // 3.36 — texte relu, à part (la liste des actes ne le charge pas)
   // lot 5 (20/12/2026) : corrections de clause proposées depuis un acte en cours, à trancher par un administrateur
@@ -113,7 +114,7 @@ function vue(a, qui) {
   const ouvert = new Date(a.ouvert_le).getTime(), envoi = a.premier_envoi_le ? new Date(a.premier_envoi_le).getTime() : null;
   return { id: a.id, type: a.type, suivi_id: a.suivi_id, dossier_numero: a.dossier_numero, dossier_intitule: a.dossier_intitule,
     membres: a.membres, cree_par: a.cree_par, ouvert_le: a.ouvert_le, premier_envoi_le: a.premier_envoi_le, clos_le: a.clos_le,
-    versions: a.versions, choix: a.choix, annexes: a.annexes || [], parties: a.parties || [], coherence: a.coherence || null, relu: metaReleve(a.releve), preemption: etatPreemption(a.preemption), signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
+    versions: a.versions, choix: a.choix, annexes: a.annexes || [], parties: a.parties || [], dossier: a.dossier || {}, coherence: a.coherence || null, relu: metaReleve(a.releve), preemption: etatPreemption(a.preemption), signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
     demandes_attente: (a.demandes || []).filter(d => d.statut === "attente").length,
     au_notaire: (() => { const q = (a.negocie?.questions_notaire || []).filter(x => x.statut === "attente").map(x => delais(x.envoyee_le));
       return { attente: q.length, relancees: q.filter(x => x.relance).length, a_voir: q.filter(x => x.prevenir_collaborateur).length }; })(),
@@ -133,6 +134,8 @@ async function envoyerASuivi(corps) {
     return j;
   } catch { return { injoignable: true }; }
 }
+const CONTEXTES = { nature: ["terrain", "immeuble", "lot"], usage: ["habitation", "autre"], occupation: ["libre", "bail_habitation", "bail_commercial"],
+  financement: ["sans_pret", "pret", "credit_bail"], acquereur: ["particulier", "professionnel"] };   // 3.49
 const dateIso = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) ? v : null;
 
 // 3.32 — instructions sur le négocié notées dans SUIVI pour un dossier (lecture seule, clé MONETA_CLE)
@@ -467,6 +470,17 @@ export async function actes(action, corps, qui) {
       qualite: t(x.qualite, 40), usufruitier: !!x.usufruitier, statut: t(x.statut, 40), residence: t(x.residence, 40), pret: dateIso(x.pret) })).filter(x => x.nom || x.naissance);
     await sql`UPDATE moneta_acte SET parties = ${JSON.stringify(l)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
     return { statut: 200, corps: { parties: l } };
+  }
+  /* 3.49 (21/12/2026, arbitrages de JFD du 21/12) — OUVERTURE DU DOSSIER : qui est notaire du vendeur, date du mail d'ouverture
+     au confrère, réception de l'état hypothécaire et des pièces de copropriété, et les cinq éléments de contexte. */
+  if (action === "acte_dossier") {
+    const x = corps.dossier && typeof corps.dossier === "object" ? corps.dossier : {}, cx = x.contexte && typeof x.contexte === "object" ? x.contexte : {};
+    const parmi = (v, l) => l.includes(v) ? v : null, hier = v => { const d = dateIso(v); return d && d <= new Date(Date.now() + 864e5).toISOString().slice(0, 10) ? d : null; };
+    const contexte = {}; for (const [k, l] of Object.entries(CONTEXTES)) { const v = parmi(cx[k], l); if (v) contexte[k] = v; }
+    const d = { cote: parmi(x.cote, ["vendeur", "confrere"]), mail_ouverture: hier(x.mail_ouverture), etat_hypothecaire: hier(x.etat_hypothecaire), copro: hier(x.copro), contexte,
+      maj: { le: new Date().toISOString(), par: [qui.personne?.prenom, qui.personne?.nom].filter(Boolean).join(" ") || null } };
+    await sql`UPDATE moneta_acte SET dossier = ${JSON.stringify(d)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { dossier: d } };
   }
   /* 3.35 — RELECTURE DE COHÉRENCE par Claude (arbitrage de JFD du 18/12) : le texte du projet est relu ; la relecture est
      gardée avec l'empreinte du texte, pour ne pas la refaire (ni la payer) tant que le projet n'a pas changé. */
