@@ -38,6 +38,7 @@ async function table(sql) {
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS annexes jsonb NOT NULL DEFAULT '[]'::jsonb`;   // 3.34 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS coherence jsonb`;   // 3.35 (20/12/2026)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS preemption jsonb`;   // 3.40 (20/12/2026) — délais de préemption
+  await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS parties jsonb NOT NULL DEFAULT '[]'::jsonb`;   // 3.43 (21/12/2026) — dates de naissance des parties (capacité, démembrement)
   await sql`ALTER TABLE moneta_acte ADD COLUMN IF NOT EXISTS releve jsonb`;   // 3.36 (20/12/2026) — date, auteur, version de la dernière relecture
   await sql`CREATE TABLE IF NOT EXISTS moneta_releve (acte_id integer PRIMARY KEY, texte text NOT NULL, le timestamptz NOT NULL DEFAULT now())`;   // 3.36 — texte relu, à part (la liste des actes ne le charge pas)
   // lot 5 (20/12/2026) : corrections de clause proposées depuis un acte en cours, à trancher par un administrateur
@@ -112,7 +113,7 @@ function vue(a, qui) {
   const ouvert = new Date(a.ouvert_le).getTime(), envoi = a.premier_envoi_le ? new Date(a.premier_envoi_le).getTime() : null;
   return { id: a.id, type: a.type, suivi_id: a.suivi_id, dossier_numero: a.dossier_numero, dossier_intitule: a.dossier_intitule,
     membres: a.membres, cree_par: a.cree_par, ouvert_le: a.ouvert_le, premier_envoi_le: a.premier_envoi_le, clos_le: a.clos_le,
-    versions: a.versions, choix: a.choix, annexes: a.annexes || [], coherence: a.coherence || null, relu: metaReleve(a.releve), preemption: etatPreemption(a.preemption), signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
+    versions: a.versions, choix: a.choix, annexes: a.annexes || [], parties: a.parties || [], coherence: a.coherence || null, relu: metaReleve(a.releve), preemption: etatPreemption(a.preemption), signature: a.signature || null, retours: a.retours || [], membre: estMembre(a, qui), decide: estNotaire(a, qui),
     demandes_attente: (a.demandes || []).filter(d => d.statut === "attente").length,
     au_notaire: (() => { const q = (a.negocie?.questions_notaire || []).filter(x => x.statut === "attente").map(x => delais(x.envoyee_le));
       return { attente: q.length, relancees: q.filter(x => x.relance).length, a_voir: q.filter(x => x.prevenir_collaborateur).length }; })(),
@@ -454,9 +455,18 @@ export async function actes(action, corps, qui) {
      nom et taille de la pièce) ; les pièces elles-mêmes restent sur le poste et partent dans le dossier téléchargé. */
   if (action === "acte_annexes") {
     const l = (Array.isArray(corps.annexes) ? corps.annexes : []).slice(0, 200).map(x => ({ cle: t(x.cle, 80), libelle: t(x.libelle, 200), rubrique: t(x.rubrique, 40) || null,
-      manuelle: !!x.manuelle, fichier: x.fichier ? { nom: t(x.fichier.nom, 160), taille: Math.max(0, Math.min(2e9, Number(x.fichier.taille) || 0)) } : null })).filter(x => x.cle);
+      manuelle: !!x.manuelle, fichier: x.fichier ? { nom: t(x.fichier.nom, 160), taille: Math.max(0, Math.min(2e9, Number(x.fichier.taille) || 0)) } : null,
+      etabli_le: dateIso(x.etabli_le), resultat: ["negatif", "positif"].includes(x.resultat) ? x.resultat : null })).filter(x => x.cle);   // 3.43 — date d'établissement de la pièce
     await sql`UPDATE moneta_acte SET annexes = ${JSON.stringify(l)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
     return { statut: 200, corps: { annexes: l } };
+  }
+  /* 3.43 (21/12/2026) — PARTIES ET DATES DE NAISSANCE : pour l'alerte de capacité (règle de l'étude, 80 / 85 ans) et la
+     répartition du prix d'un bien démembré (barème de l'art. 669 CGI). Gardées avec l'acte, comme le reste du dossier. */
+  if (action === "acte_parties") {
+    const l = (Array.isArray(corps.parties) ? corps.parties : []).slice(0, 20).map(x => ({ nom: t(x.nom, 120), naissance: dateIso(x.naissance),
+      qualite: t(x.qualite, 40), usufruitier: !!x.usufruitier })).filter(x => x.nom || x.naissance);
+    await sql`UPDATE moneta_acte SET parties = ${JSON.stringify(l)}::jsonb, maj_le = now() WHERE id = ${a.id}`;
+    return { statut: 200, corps: { parties: l } };
   }
   /* 3.35 — RELECTURE DE COHÉRENCE par Claude (arbitrage de JFD du 18/12) : le texte du projet est relu ; la relecture est
      gardée avec l'empreinte du texte, pour ne pas la refaire (ni la payer) tant que le projet n'a pas changé. */
