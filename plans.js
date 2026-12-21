@@ -105,9 +105,14 @@ window.PLANS = {
       ["Certification d'identité", ["Certification d'identité"]],
       ["Formalisme des annexes", ["Formalisme des annexes"]],
       ["Clôture et signature", ["Mention de lecture et d'approbation", "Partie ne comprenant pas le français", "Signature électronique ou à distance", "Signature des parties", "Signature du notaire, date et lieu"]],
+      // 21/12/2026 — validé par JFD après le rangement de LAVINA et SIXOU-TRAN (trames de copropriété) et de CAF :
+      // le plan R3S n'avait aucune rubrique pour ces sujets, les clauses se dispersaient dans des rubriques sans rapport.
+      ["Copropriété", ["Immatriculation du syndicat des copropriétaires", "Carnet d'entretien de l'ensemble immobilier", "Diagnostic technique global", "Plan pluriannuel de travaux", "Fiche synthétique", "Emprunt collectif", "Fonds de travaux", "Garantie de superficie", "Syndic de copropriété", "Respect du règlement de copropriété", "Répartition des charges et travaux entre promettant et bénéficiaire", "Procédures en cours et notification de la mutation au syndic", "Information du bénéficiaire sur sa situation"]],
+      ["Réglementations et équipements particuliers", ["Climatisation et pompe à chaleur", "Ascenseurs", "Décret tertiaire", "Établissement recevant du public"]],
     ],
     // Articles ajoutés après la création du clausier : MONETA les ajoute en fin de plan, une seule fois,
     // à un clausier déjà enregistré qui ne les a pas encore (numéros nouveaux, rien d'existant ne bouge).
-    ajouts: ["Clôture et signature"],   // 09/10/2026 — partie finale versée au clausier (JFD)
+    ajouts: ["Clôture et signature",   // 09/10/2026 — partie finale versée au clausier (JFD)
+      "Copropriété", "Réglementations et équipements particuliers"],   // 21/12/2026
   },
 };
