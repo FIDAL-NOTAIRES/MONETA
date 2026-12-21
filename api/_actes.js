@@ -12,6 +12,7 @@
 import { neon } from "@neondatabase/serverless";
 import { analyserNegocie, etatNegocie, delais } from "./_negocie.js";
 import { relireCoherence } from "./_coherence.js";
+import { CONTEXTES, conditionsPropres, proposerContextes } from "./_contexte.js";   // 3.50
 import { etatPreemption, TYPES_PREEMPTION } from "./_preemption.js";
 
 let _table = false, _sql = null;
@@ -49,6 +50,8 @@ async function table(sql) {
   // 3.37 (20/12/2026) — RÈGLES DE L'ÉTUDE, modifiables par l'administrateur général seul, chaque changement au journal
   await sql`CREATE TABLE IF NOT EXISTS moneta_regle (cle text PRIMARY KEY, ordre integer NOT NULL DEFAULT 100, titre text NOT NULL, texte text NOT NULL,
     actif boolean NOT NULL DEFAULT true, seuils jsonb NOT NULL DEFAULT '{}'::jsonb, maj_le timestamptz NOT NULL DEFAULT now(), maj_par text)`;
+  await sql`CREATE TABLE IF NOT EXISTS moneta_contexte (type text NOT NULL, rubrique text NOT NULL, conditions jsonb NOT NULL DEFAULT '{}'::jsonb, statut text NOT NULL DEFAULT 'propose',
+    motif text, propose_par text, valide_par text, maj_le timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (type, rubrique))`;   // 3.50 (21/12/2026) — contexte des rubriques
   await sql`CREATE TABLE IF NOT EXISTS moneta_regle_journal (id serial PRIMARY KEY, cle text NOT NULL, le timestamptz NOT NULL DEFAULT now(), par text, avant jsonb, apres jsonb)`;
   for (const r of REGLES_DEPART)
     await sql`INSERT INTO moneta_regle (cle, ordre, titre, texte, seuils, maj_par) VALUES (${r.cle}, ${r.ordre}, ${r.titre}, ${r.texte}, ${JSON.stringify(r.seuils || {})}::jsonb, 'règle de départ (arbitrages du 18/12/2026)')
@@ -134,8 +137,6 @@ async function envoyerASuivi(corps) {
     return j;
   } catch { return { injoignable: true }; }
 }
-const CONTEXTES = { nature: ["terrain", "immeuble", "lot"], usage: ["habitation", "autre"], occupation: ["libre", "bail_habitation", "bail_commercial"],
-  financement: ["sans_pret", "pret", "credit_bail"], acquereur: ["particulier", "professionnel"] };   // 3.49
 const dateIso = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) ? v : null;
 
 // 3.32 — instructions sur le négocié notées dans SUIVI pour un dossier (lecture seule, clé MONETA_CLE)
@@ -168,6 +169,35 @@ export async function actes(action, corps, qui) {
   const charger = async id => { const [a] = await sql`SELECT * FROM moneta_acte WHERE id = ${Number(id) || 0}`; return a || null; };
 
   if (action === "acte_dossiers") return { statut: 200, corps: await dossiersSuivi() };
+  /* 3.50 (21/12/2026, arbitrage de JFD) — CONTEXTE DES RUBRIQUES : étiquettes proposées par Claude, validées par l'administrateur
+     général ; tout le monde les lit, lui seul propose, valide ou modifie. Une étiquette validée n'est jamais écrasée par une proposition. */
+  if (action.startsWith("acte_contexte_")) {
+    const type = t(corps.type, 60); if (!type) return { statut: 400, erreur: { code: "type", message: "Type d'acte manquant." } };
+    const lire = async () => (await sql`SELECT rubrique, conditions, statut, motif, propose_par, valide_par, maj_le FROM moneta_contexte WHERE type = ${type} ORDER BY rubrique`);
+    if (action === "acte_contexte_lire") return { statut: 200, corps: { etiquettes: await lire(), modifiable: !!qui.admin } };
+    if (!qui.admin) return { statut: 403, erreur: { code: "admin", message: "Le contexte des rubriques n'est modifiable que par l'administrateur général." } };
+    if (action === "acte_contexte_proposer") {
+      const rubriques = (Array.isArray(corps.rubriques) ? corps.rubriques : []).slice(0, 70).map(r => ({ id: t(r.id, 40), article: t(r.article, 160), titre: t(r.titre, 200), extrait: t(r.extrait, 600) })).filter(r => r.id && r.titre);
+      if (!rubriques.length) return { statut: 400, erreur: { code: "rubriques", message: "Aucune rubrique à lire." } };
+      let r; try { r = await proposerContextes({ type, rubriques }); }
+      catch (e) { return { statut: e.code === "cle" ? 503 : 502, erreur: { code: e.code || "ia", message: "Proposition des contextes en échec : " + e.message } }; }
+      for (const x of r.propositions)
+        await sql`INSERT INTO moneta_contexte (type, rubrique, conditions, statut, motif, propose_par, maj_le) VALUES (${type}, ${x.id}, ${JSON.stringify(x.conditions)}::jsonb, 'propose', ${x.motif || null}, ${"Claude (" + r.modele + ")"}, now())
+          ON CONFLICT (type, rubrique) DO UPDATE SET conditions = EXCLUDED.conditions, motif = EXCLUDED.motif, propose_par = EXCLUDED.propose_par, maj_le = now() WHERE moneta_contexte.statut <> 'valide'`;
+      return { statut: 200, corps: { lues: rubriques.length, proposees: r.propositions.length, cout: r.cout, etiquettes: await lire() } };
+    }
+    if (action === "acte_contexte_garder") {
+      if (corps.tout === true) await sql`UPDATE moneta_contexte SET statut = 'valide', valide_par = ${par}, maj_le = now() WHERE type = ${type} AND statut = 'propose'`;
+      else {
+        const rubrique = t(corps.rubrique, 40); if (!rubrique) return { statut: 400, erreur: { code: "rubrique", message: "Rubrique manquante." } };
+        const c = conditionsPropres(corps.conditions);
+        await sql`INSERT INTO moneta_contexte (type, rubrique, conditions, statut, valide_par, maj_le) VALUES (${type}, ${rubrique}, ${JSON.stringify(c)}::jsonb, 'valide', ${par}, now())
+          ON CONFLICT (type, rubrique) DO UPDATE SET conditions = EXCLUDED.conditions, statut = 'valide', valide_par = EXCLUDED.valide_par, maj_le = now()`;
+      }
+      return { statut: 200, corps: { etiquettes: await lire() } };
+    }
+    return { statut: 400, erreur: { code: "action", message: "Action inconnue." } };
+  }
   if (action === "acte_regles_lire") {   // 3.37 — tout le monde lit ; le journal est réservé à l'administrateur général
     const regles = (await sql`SELECT * FROM moneta_regle ORDER BY ordre, cle`).map(vueRegle);
     const journal = qui.admin ? await sql`SELECT id, cle, le, par, avant, apres FROM moneta_regle_journal ORDER BY id DESC LIMIT 50` : undefined;
