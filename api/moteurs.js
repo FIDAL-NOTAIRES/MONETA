@@ -71,7 +71,7 @@ const TAILLE_MAX = 3_000_000;   // caractères : un acte fait rarement plus de 3
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
-  if (req.method === "GET") return res.status(200).json({ moneta: { version: "2.30", garde: "CARNET", base_testeurs: process.env.DATABASE_URL ? "branchée" : "absente", actes_en_cours: process.env.DATABASE_URL ? "branchés" : "base absente", lien_suivi: process.env.MONETA_CLE ? "clé posée" : "clé absente",
+  if (req.method === "GET") return res.status(200).json({ moneta: { version: "2.31", garde: "CARNET", base_testeurs: process.env.DATABASE_URL ? "branchée" : "absente", actes_en_cours: process.env.DATABASE_URL ? "branchés" : "base absente", lien_suivi: process.env.MONETA_CLE ? "clé posée" : "clé absente",
     moteurs: { decouper: { etat: "en service", version: VERSION_DECOUPE },
                ranger: { etat: "en service", version: VERSION_RANGEMENT },
                lire: { etat: tarif().disponible ? "en service" : "clé API absente", version: VERSION_LECTURE, ...tarif() },
