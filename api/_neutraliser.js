@@ -22,10 +22,15 @@
    1.4 (24/10/2026, JFD) : CATALOGUE DES CHAMPS — la page transmet la liste des champs du cabinet ; Claude emploie le nom exact d'un
    champ du catalogue quand il convient, et sinon CRÉE un champ court et explicite ; la page relève ces champs nouveaux et les soumet
    à la validation de l'administrateur avant de les verser au catalogue.
+   1.5 (21/12/2026, JFD : « les champs c'est complètement à côté ») : Claude avait créé [TABLEAU], [TABLEAU, SUITE], [DESCRIPTIF DU
+   BIEN] (un passage entier avalé par un seul champ) et [PRÉNOM ET NOM DU NOTAIRE] (doublon d'un champ du catalogue). Trois règles
+   ajoutées : un champ ne remplace qu'une DONNÉE COURTE, jamais un tableau, une liste ni un passage rédigé ; aucun champ nouveau
+   quand le catalogue en contient un de sens voisin ; un tableau ou une désignation restent en place, leurs données remplacées une
+   à une. Contrôle mécanique en plus : les points raccourcis de plus de moitié sont rendus dans « avales », pour relecture.
    Même clé et même modèle que la lecture des scans (voir _lecture.js).
    ===================================================================== */
 import { MODELE, tarif } from "./_lecture.js";
-export const VERSION_NEUTRALISATION = "1.4";
+export const VERSION_NEUTRALISATION = "1.5";
 // sorte d'élément à laisser en clair → champs concernés
 export const SORTES_EN_CLAIR = { "quotité": "les quotités", "durée": "les durées convenues", "taux": "les taux convenus", "date": "les dates", "montant": "les sommes d'argent et le prix" };
 const CONSIGNE = `Tu es le clerc d'un office notarial français. Tu prépares un CLAUSIER : chaque clause d'un acte réel doit devenir un MODÈLE réutilisable dans un autre dossier.
@@ -42,6 +47,8 @@ Pour chaque point reçu, rends le MÊME TEXTE, mot pour mot, en remplaçant SEUL
 - autres numéros propres au dossier (permis de construire, numéro de dossier, police d'assurance, rapport de diagnostic, immatriculation) : [RÉFÉRENCE].
 CHAMPS DÉJÀ POSÉS : le texte peut contenir des champs déjà mis entre crochets à la main par le notaire (par exemple [NOM DU VENDEUR], [DURÉE EN MOIS], [INDEMNITÉ D'IMMOBILISATION]). Garde-les EXACTEMENT tels quels, sans les renommer ni les traduire dans la liste ci-dessus ; et si la même personne ou la même valeur apparaît ailleurs sous une autre forme, emploie ce même champ.
 CATALOGUE : si un catalogue des champs du cabinet est fourni, emploie le nom EXACT du champ du catalogue qui convient le mieux (par exemple [PRÉNOM ET NOM DU NOTAIRE QUI REÇOIT L'ACTE] plutôt que [NOTAIRE], [SECTION CADASTRALE] et [NUMÉRO DE PARCELLE] plutôt que [CADASTRE]) ; si aucun champ du catalogue ni de la liste ci-dessus ne convient, CRÉE un champ court et explicite en majuscules (par exemple [DATE DU DIAGNOSTIC]).
+CHAMP NOUVEAU, EN DERNIER RECOURS : avant d'en créer un, relis le catalogue et la liste ; si un champ de SENS VOISIN existe, même plus long ou plus précis, c'est lui que tu emploies (jamais [PRÉNOM ET NOM DU NOTAIRE] quand le catalogue contient [PRÉNOM ET NOM DU NOTAIRE QUI REÇOIT L'ACTE] ou [PRÉNOM ET NOM DU NOTAIRE EN PARTICIPATION] : choisis celui qui correspond au rôle du notaire dans l'acte). Un champ nouveau nomme UNE donnée précise ; jamais un nom de forme ou de contenant ([TABLEAU], [LISTE], [PARAGRAPHE], [TEXTE], [DESCRIPTIF], [SUITE]).
+UN CHAMP = UNE DONNÉE COURTE : un champ remplace un nom, une date, une somme, une adresse, une surface, un numéro ou une référence — quelques mots, jamais davantage. Tu ne remplaces JAMAIS par un seul champ un tableau, une liste, une désignation du bien, une phrase ou un passage rédigé. Devant un TABLEAU (cadastre, lots, tantièmes, diagnostics, échéancier) ou une DÉSIGNATION, garde chaque ligne, chaque colonne, chaque intitulé et toute la rédaction, et remplace seulement, une à une, les données propres au dossier qui s'y trouvent ([SECTION CADASTRALE], [NUMÉRO DE PARCELLE], [SURFACE], [LOT], [QUOTITÉ], [DATE]…). Le texte que tu rends a donc presque la même longueur que le texte reçu.
 Quand une même partie revient plusieurs fois, garde le même champ. S'il y a deux personnes de même rôle, numérote : [ACQUÉREUR 1], [ACQUÉREUR 2].
 
 NE TOUCHE PAS : la rédaction, la ponctuation, les références de textes (articles de loi, codes, décrets, et leur date), les délais, taux et SOMMES FIXÉS PAR LA LOI (par exemple un délai de rétractation, un taux d'intérêt légal, le droit fixe d'enregistrement, un seuil ou un abattement fiscal : ils restent tels quels, avec leur chiffre), les DATES SEUILS fixées par la loi (par exemple « permis délivré avant le 1er juillet 1997 », « construit avant le 1er janvier 1949 »), les termes juridiques, les titres. Seuls les délais, durées et taux CONVENUS entre les parties sont remplacés par [DURÉE] ou [TAUX] ; dans le doute sur l'origine d'un délai, d'une somme ou d'une date (fixé par la loi ou propre au dossier), laisse-le tel quel. Ne corrige pas les fautes.
@@ -70,10 +77,16 @@ export async function neutraliser({ points, nom, type, champs = [] }) {
   const m = sortie.match(/\{[\s\S]*\}/); let lu = null; if (m) { try { lu = JSON.parse(m[0]); } catch { } }
   if (!lu || !Array.isArray(lu.points)) { const e = new Error("réponse de Claude non exploitable" + (j.stop_reason === "max_tokens" ? " (réponse coupée : lot trop long)" : "")); e.code = "reponse"; throw e; }
   const t = tarif(), u = j.usage || {};
-  return { points: lu.points.map(p => ({ num: String(p.num), texte: String(p.texte ?? "") })), modele: MODELE, version: VERSION_NEUTRALISATION, usage: u,
+  const rendus = lu.points.map(p => ({ num: String(p.num), texte: String(p.texte ?? "") }));
+  return { points: rendus, avales: pointsAvales(points, rendus), modele: MODELE, version: VERSION_NEUTRALISATION, usage: u,
            cout: ((u.input_tokens || 0) * t.entree + (u.output_tokens || 0) * t.sortie) / 1e6 };
 }
 
+// 1.5 — contrôle mécanique : un point d'au moins 400 signes rendu avec moins de la moitié de sa longueur a perdu un passage entier
+export function pointsAvales(recus, rendus) {
+  const long = new Map(recus.map(p => [String(p.num), String(p.texte || "").length]));
+  return rendus.filter(p => (long.get(p.num) || 0) >= 400 && p.texte.length < long.get(p.num) / 2).map(p => p.num);
+}
 
 /* PLAFOND MENSUEL DES APPELS PAYANTS (18/12/2026, JFD) — tenu par MORNING (/api/plafond) : 10 $ puis paliers de 5 $.
    Palier atteint et non validé par Jean-François Dumetz : l'appel à l'IA n'est pas fait, une réponse « refusée » (429)
